@@ -1012,9 +1012,11 @@ window.addEventListener('pointermove',e=>{
       if(!drag.selDone){select(drag.node,{silent:true});drag.selDone=true;}
     }
     if(drag.moved){
-      const p=svgPoint(e),n=drag.node,g=nodeGeom(n.type);
-      n.x=clamp(p.x-drag.dx,10,Math.max(10,worldW()-g.w-10));
-      n.y=clamp(p.y-drag.dy,10,Math.max(10,worldH()-g.h-30));
+      const p=svgPoint(e),n=drag.node;
+      /* kanvas tak terbatas: node mengikuti jari 1:1 di mana pun —
+         tanpa batas yang menyusut saat zoom-in atau bergeser saat pan */
+      n.x=p.x-drag.dx;
+      n.y=p.y-drag.dy;
       n.el.setAttribute('transform',`translate(${n.x} ${n.y})`);
       n.outWires.forEach(positionWire);
       n.inWires.forEach(w=>{if(w)positionWire(w);});
@@ -1267,9 +1269,8 @@ function placeFromPalette(type,cx,cy){
     const c=worldCenter();
     p={x:c.x-30+Math.random()*60,y:c.y-25+Math.random()*50};
   }else p=toWorld(cx,cy);
-  addGate(type,
-    clamp(p.x-g.w/2,10,Math.max(10,worldW()-g.w-10)),
-    clamp(p.y-g.h/2,10,Math.max(10,worldH()-g.h-30))).then(nd=>{if(nd)select(nd,{silent:true});});
+  /* kanvas tak terbatas: taruh persis di titik jatuh/ketuk (selalu terlihat) */
+  addGate(type,p.x-g.w/2,p.y-g.h/2).then(nd=>{if(nd)select(nd,{silent:true});});
 }
 
 /* ---------- inspektur & tabel kebenaran ---------- */

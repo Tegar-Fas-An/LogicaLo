@@ -164,3 +164,21 @@ Work Log:
 
 Stage Summary:
 - "Responsiveness" mobile kini benar dari load pertama tanpa perlu buka INSTRUKSI: seret langsung mengangkat komponen, seluruh kotak node bisa digenggam, pin lebih mudah disentuh. Hanya static/index.html berubah (server tak perlu restart).
+
+---
+Task ID: 2j
+Agent: Z.ai Code (main)
+Task: Bugfix krusial — batas geser kanvas menyusut saat zoom-in sehingga objek seakan tidak responsive (berhenti/sentak di batas tepat di samping objek).
+
+Work Log:
+- Akar masalah: clamp posisi node (drag) & penempatan (place) memakai worldW()/worldH() = clientWidth/k yang MENYUSUT saat zoom-in (ponsel 390px di k=1.728 → dunia hanya ~226 unit; node dicekum ke x<=~160, y<=~210) dan berpangkal di titik nol dunia, bukan area yang terlihat. Akibatnya: node yang terlihat di luar rentang itu (setelah pan/zoom) saat digenggam DILOMPATKAN balik ke rentang lalu ngeyel di batasnya — persis "terbatasi jarak tepat di samping objek". Server Python tidak memvalidasi koordinat (bebas), jadi fix murni di klien.
+- Percobaan fix pertama (batas mengikuti tampilan + margin 48) DIBATALKAN: masih punya lubang yang sama — konten bisa berada di luar area terlihat+margin (cukup zoom-out→pan→zoom-in) dan akan tersentak ke batas saat dipegang.
+- Fix final: KANVAS TAK TERBATAS (ala Excalidraw/Miro) — hapus seluruh clamp posisi:
+  1) drag node: n.x/n.y = posisi jari - offset genggam (ikut 1:1, tanpa batas).
+  2) placeFromPalette: taruh persis di titik jatuh/ketuk (selalu di area terlihat).
+  Pemulihan tetap aman: tombol fit (zFit) + fitView otomatis saat restore; server menyimpan koordinat apa pun.
+- Verifikasi agent-browser mobile 390x780 dengan skenario keluhan user (tap taruh → pan +200,+150 → zoom k=1.728 → pan balik):
+  drag kanan-bawah 120,80px → node pindah persis 69.4,46.3 world (=120/k,80/k) hingga x=225.4 — JAUH melampaui batas lama (~160) tanpa sentak; drag ke kiri → node mencapai x=-6 (koordinat negatif, batas lama x>=10); ketuk-taruh saat zoom-dalam → muncul tepat di tengah pandangan; drop di titik (300,150) → pusat node tepat di titik itu (invariant: topLeft=(dropX-k*setengahLebar, dropY-header-k*setengahTinggi) terbukti angka 257,36 cocok persis); zFit memulihkan semua node ke pandangan. errors/console bersih; kanvas dibersihkan (autosave OK).
+
+Stage Summary:
+- Batas posisi kini NOL: node bisa digeser/ditaruh di mana pun pada zoom & pan berapa pun, mengikuti jari 1:1 — tidak ada lagi batas yang menyusut saat zoom-in. Hanya static/index.html berubah (server tak perlu restart).
