@@ -1055,7 +1055,9 @@ function select(n,opts={}){
   selected=n;
   if(n){
     n.el.classList.add('selected');
-    if(mobileMode()&&!opts.silent&&!insp.classList.contains('collapsed'))openSheet();
+    /* mobile: sheet TIDAK otomatis terbuka saat komponen disentuh.
+       INSTRUKSI hanya muncul lewat ikon INSTRUKSI (persis perilaku desktop).
+       Bila sheet kebetulan sedang terbuka, detailnya diperbarui di tempat. */
   }
   renderInspector();
 }
@@ -1423,7 +1425,7 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Delete'||e.key==='Backspace'){if(selected)deleteNode(selected);}
   if(e.key==='Escape'){closeMenu();cancelPalAct();cancelGestures();clearSelection();}
 });
-window.addEventListener('resize',()=>{layoutChrome();closeMenu();updatePalScrollUI();});
+window.addEventListener('resize',()=>{layoutChrome();closeMenu();updatePalScrollUI();syncInsExpand();});
 
 /* ---------- mulai ---------- */
 buildPalette();

@@ -128,3 +128,19 @@ Work Log:
 
 Stage Summary:
 - Mobile: instruksi jadi bottom drawer (atas palette, 50vh, scrollable) dengan ikon pemicu di kanan-atas palette; desktop tak tersentuh. Hanya static/index.html berubah.
+
+---
+Task ID: 2h
+Agent: Z.ai Code (main)
+Task: Bugfix mobile — INSTRUKSI tiba-tiba muncul saat komponen disentuh; instruksi hanya boleh muncul lewat ikon INSTRUKSI (seperti desktop).
+
+Work Log:
+- Akar masalah: select() di static/index.html masih memanggil openSheet() saat komponen dipilih di mobile (syarat lama "bila panel tidak collapsed") → setiap tap komponen memunculkan sheet.
+- Fix: hapus auto-open di select(); kini tap/sentuh komponen hanya menandai seleksi (highlight). Sheet INSTRUKSI 100% hanya terbuka lewat ikon ‹ INSTRUKSI (insExpand). Bila sheet sedang terbuka dan user menyentuh komponen lain, detailnya diperbarui di tempat tanpa menutup/membuka ulang.
+- Bonus: tambah syncInsExpand() pada listener window resize agar visibilitas ikon benar saat rotasi/pergantian mobile↔desktop.
+- Verifikasi agent-browser mobile 390x780 (preset Half Adder): tap XOR → sheetOpen=false, highlight muncul, ikon tetap terlihat; tap ikon → sheet "INSTRUKSI — XOR" + tabel kebenaran tampil, ikon hilang; X → sheet tertutup, ikon kembali; tap AND → sheet tetap tertutup, judul detail siap "INSTRUKSI — AND".
+- Regresi desktop 1280x800: panel terbuka → klik XOR menampilkan detail + truth table; collapse → klik gerbang tetap collapsed (perilaku 2f utuh); reload desktop → ikon tersembunyi saat panel terbuka.
+- Console/errors bersih; kanvas sisa uji dibersihkan via BERSIHKAN dua-langkah (autosave OK).
+
+Stage Summary:
+- Sentuhan komponen di mobile tidak lagi memunculkan INSTRUKSI; satu-satunya pemicu sheet adalah ikon INSTRUKSI — perilaku kini identik dengan desktop. Hanya static/index.html berubah (server Python tak perlu restart).
