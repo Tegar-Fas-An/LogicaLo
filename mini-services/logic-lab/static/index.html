@@ -1051,12 +1051,7 @@ function select(n,opts={}){
   selected=n;
   if(n){
     n.el.classList.add('selected');
-    if(insp.classList.contains('collapsed')){
-      insp.classList.remove('collapsed');
-      document.getElementById('insExpand').style.display='none';
-      setTimeout(layoutChrome,60);
-    }
-    if(mobileMode()&&!opts.silent)openSheet();
+    if(mobileMode()&&!opts.silent&&!insp.classList.contains('collapsed'))openSheet();
   }
   renderInspector();
 }
@@ -1284,6 +1279,7 @@ document.getElementById('insExpand').addEventListener('click',()=>{
   document.getElementById('insExpand').style.display='none';
   document.getElementById('insToggle').setAttribute('aria-expanded','true');
   setTimeout(layoutChrome,60);
+  if(mobileMode()&&selected)openSheet();
 });
 const IC_TRASH='<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg>';
 const GUIDE_HTML=`

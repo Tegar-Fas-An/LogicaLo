@@ -101,3 +101,17 @@ Work Log:
 
 Stage Summary:
 - Minimize kini benar-benar membebaskan kanvas; hanya static/index.html berubah.
+
+---
+Task ID: 2f
+Agent: Z.ai Code (main)
+Task: Perilaku minimize — klik komponen tidak lagi memaksa panel INSTRUKSI terbuka.
+
+Work Log:
+- Hapus auto-expand di select(): memilih/menaruh komponen kini tidak mengubah state collapsed.
+- Mobile: sheet hanya terbuka saat memilih komponen bila panel TIDAK sedang collapsed.
+- Saat un-minimize (tombol ‹ INSTRUKSI / chevron): jika ada komponen terpilih, detailnya langsung tampil (di desktop panel memuat detail; di mobile sheet ikut terbuka).
+- Verifikasi browser: collapse → taruh saklar → panel tetap hilang; klik ‹ INSTRUKSI → detail SAKLAR tampil; kanvas sisa uji dibersihkan + autosave OK.
+
+Stage Summary:
+- State minimize kini benar-benar persisten; detail komponen hanya muncul saat minimize dibatalkan. Hanya static/index.html berubah.
