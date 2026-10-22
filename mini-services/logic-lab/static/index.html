@@ -70,6 +70,12 @@ main{flex:1;display:flex;min-height:0;position:relative}
 #insToggle svg{transition:transform .18s}
 #inspector.collapsed #insToggle svg{transform:rotate(-90deg)}
 #inspector.collapsed #insBody{display:none}
+#insExpand{display:none;position:absolute;top:10px;right:12px;z-index:35;align-items:center;gap:5px;
+  background:var(--panel);border:1.2px solid var(--ink);font-size:9px;letter-spacing:.12em;padding:6px 9px;
+  box-shadow:2px 2px 0 rgba(30,37,27,.14);cursor:pointer;color:var(--ink)}
+#insExpand:hover{background:var(--ink);color:var(--paper)}
+#insExpand svg{stroke:currentColor}
+@media (min-width:821px){#inspector.collapsed{display:none}}
 
 /* ---------- penggulung panel komponen ---------- */
 #palScroller{flex:1;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
@@ -370,6 +376,7 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
   <section id="canvasWrap">
     <svg id="canvas"></svg>
     <div id="chipCounts">GERBANG 00 · KABEL 00</div>
+    <button id="insExpand" aria-controls="insBody" aria-label="Buka instruksi"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>INSTRUKSI</button>
     <div id="zoomCtrl">
       <button id="zIn" title="Perbesar"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
       <button id="zOut" title="Perkecil"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
@@ -1044,7 +1051,11 @@ function select(n,opts={}){
   selected=n;
   if(n){
     n.el.classList.add('selected');
-    insp.classList.remove('collapsed');
+    if(insp.classList.contains('collapsed')){
+      insp.classList.remove('collapsed');
+      document.getElementById('insExpand').style.display='none';
+      setTimeout(layoutChrome,60);
+    }
     if(mobileMode()&&!opts.silent)openSheet();
   }
   renderInspector();
@@ -1265,6 +1276,14 @@ document.getElementById('sheetClose').addEventListener('click',closeSheet);
 document.getElementById('insToggle').addEventListener('click',function(){
   const c=insp.classList.toggle('collapsed');
   this.setAttribute('aria-expanded',String(!c));
+  document.getElementById('insExpand').style.display=c?'flex':'none';
+  setTimeout(layoutChrome,60);
+});
+document.getElementById('insExpand').addEventListener('click',()=>{
+  insp.classList.remove('collapsed');
+  document.getElementById('insExpand').style.display='none';
+  document.getElementById('insToggle').setAttribute('aria-expanded','true');
+  setTimeout(layoutChrome,60);
 });
 const IC_TRASH='<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg>';
 const GUIDE_HTML=`

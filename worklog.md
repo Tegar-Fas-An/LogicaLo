@@ -86,3 +86,18 @@ Work Log:
 
 Stage Summary:
 - Panel INSTRUKSI kini collapsible; konten panduan 7 poin pendek. Hanya static/index.html berubah.
+
+---
+Task ID: 2e
+Agent: Z.ai Code (main)
+Task: Bugfix — saat INSTRUKSI diminimize, cangkang panel putih masih memakan lebar kanvas.
+
+Work Log:
+- Root cause: rule lama hanya menyembunyikan #insBody, aside #inspector tetap mengisi layout.
+- Fix: @media (min-width:821px){#inspector.collapsed{display:none}} — panel hilang total di desktop; mobile tetap perilaku lama (bottom sheet).
+- Tamb affordance: tombol melayang #insExpand ("‹ INSTRUKSI", gaya #chipCounts) di pojok kanan-atas kanvas, muncul saat collapsed, klik = buka lagi.
+- layoutChrome() kini dipanggil (delay 60ms) saat collapse/expand/auto-expand agar hint & watermark ter-recenter ke lebar kanvas baru.
+- Verifikasi browser: collapse → kanvas full width + tombol floating tampil; klik tombol → panel kembali + hint ter-center; tidak ada console error.
+
+Stage Summary:
+- Minimize kini benar-benar membebaskan kanvas; hanya static/index.html berubah.
