@@ -122,13 +122,17 @@ main{flex:1;display:flex;min-height:0;position:relative}
 #chipCounts{display:none;position:absolute;top:10px;left:12px;z-index:30;background:var(--panel);
   border:1.2px solid var(--ink);font-size:9px;letter-spacing:.12em;padding:5px 9px;pointer-events:none;
   box-shadow:2px 2px 0 rgba(30,37,27,.14)}
-#zoomCtrl{position:absolute;right:12px;bottom:14px;display:flex;flex-direction:column;gap:6px;z-index:30}
+#zoomCtrl{position:absolute;right:12px;bottom:14px;display:flex;flex-direction:column;gap:6px;z-index:30;
+  transition:transform .26s cubic-bezier(.3,.9,.3,1)}
 #zoomCtrl button{width:34px;height:34px;display:flex;align-items:center;justify-content:center;
   background:var(--panel);border:1.2px solid var(--ink);box-shadow:2px 2px 0 rgba(30,37,27,.18);
   transition:background .12s,color .12s}
 #zoomCtrl button:hover{background:var(--ink);color:var(--paper)}
 #zoomCtrl button:active{transform:translate(1px,1px)}
 #zoomCtrl svg{stroke:currentColor}
+.zrow{display:flex;gap:6px}
+#zoomCtrl .zdiv{height:2px;background:var(--ink);opacity:.22;margin:1px 5px;border-radius:1px}
+#zoomCtrl button:disabled{opacity:.32;cursor:default;pointer-events:none}
 
 /* ---------- node / komponen ---------- */
 .node{cursor:grab}
@@ -321,7 +325,7 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
   .sheet-x:hover{background:var(--ink);color:var(--paper)}
   #statusbar{display:none}
   #chipCounts{display:block}
-  #zoomCtrl{bottom:calc(92px + env(safe-area-inset-bottom,0px))}
+  #zoomCtrl{bottom:calc(46px + env(safe-area-inset-bottom,0px));z-index:50}
   #toast{bottom:124px}
   .pin{r:6.5px}
 }
@@ -384,6 +388,11 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
     <div id="chipCounts">GERBANG 00 · KABEL 00</div>
     <button id="insExpand" aria-controls="insBody" aria-label="Buka instruksi"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>INSTRUKSI</button>
     <div id="zoomCtrl">
+      <div class="zrow">
+        <button id="uUndo" title="Urungkan (Ctrl+Z)" aria-label="Urungkan langkah terakhir" disabled><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg></button>
+        <button id="uRedo" title="Ulangi (Ctrl+Y)" aria-label="Ulangi langkah yang diurungkan" disabled><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13"/></svg></button>
+      </div>
+      <span class="zdiv"></span>
       <button id="zIn" title="Perbesar"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
       <button id="zOut" title="Perkecil"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
       <button id="zFit" title="Pas-kan tampilan (fit)"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
@@ -645,6 +654,7 @@ function buildNode(d){
     x:Math.round(d.x),y:Math.round(d.y),
     on:!!d.on,
     out:d.out||0,
+    delay:d.delay||85,
     inVals:(d.inVals||Array(t.inputs).fill(0)).slice(0,t.inputs),
     inWires:Array(t.inputs).fill(null),outWires:[],
     pinEls:[],outPin:null,knob:null,el:null
@@ -659,6 +669,7 @@ function addGate(type,x,y,label){
     if(!res.node)return null;
     const n=buildNode(res.node);
     updateEmptyHint();refreshStats();
+    histCommit();
     return n;
   });
 }
@@ -782,13 +793,14 @@ function applyWireVisual(w){w.el.vis.classList.toggle('on',w.value===1);}
 function connect(fromId,toId,toPin){
   const from=gates.get(fromId),to=gates.get(toId);
   if(!from||!to||fromId===toId)return;
-  if(to.inWires[toPin])disconnect(to.inWires[toPin]);
+  if(to.inWires[toPin])detachWireLocal(to.inWires[toPin]); /* server juga otomatis mengganti kabel lama — tanpa entri riwayat ganda */
   const w={id:'t'+(idc++),from:fromId,to:toId,toPin,value:from.out,el:null};
   wires.set(w.id,w);
   from.outWires.push(w);to.inWires[toPin]=w;
   to.pinEls[toPin].classList.remove('empty');
   buildWireEl(w);positionWire(w);applyWireVisual(w);
   refreshStats();
+  histCommit();
   send('connect',{from:fromId,to:toId,pin:toPin,id:w.id}).then(res=>{
     if(res.wire&&wires.has(w.id)){wires.delete(w.id);w.id=res.wire.id;wires.set(w.id,w);}
   });
@@ -809,6 +821,7 @@ function disconnect(w){
   if(!wires.has(w.id))return;
   detachWireLocal(w);
   refreshStats();
+  histCommit();
   send('disconnect',{wire:w.id});
 }
 function rewire(w,toId,toPin){
@@ -817,11 +830,12 @@ function rewire(w,toId,toPin){
   oldT.pinEls[w.toPin].classList.add('empty');
   oldT.pinEls[w.toPin].classList.remove('on');
   const nt=gates.get(toId);
-  if(nt.inWires[toPin])disconnect(nt.inWires[toPin]);
+  if(nt.inWires[toPin])detachWireLocal(nt.inWires[toPin]); /* server rewire sudah melepas kabel lama di pin tujuan */
   w.to=toId;w.toPin=toPin;
   nt.inWires[toPin]=w;
   nt.pinEls[toPin].classList.remove('empty');
   positionWire(w);
+  histCommit();
   send('rewire',{wire:w.id,to:toId,pin:toPin});
 }
 function findPinTarget(p,kind,excludeId){
@@ -960,6 +974,7 @@ function doInvert(node){
     if(node.outPin)node.outPin.classList.toggle('on',node.out===1);
     node.outWires.forEach(positionWire);
     if(selected===node)renderInspector();
+    histCommit();
     toast(`${TYPES[oldType].name} → ${res.type}`);
   });
 }
@@ -1035,7 +1050,7 @@ window.addEventListener('pointerup',e=>{
         toggleSwitch(d.node);
         if(!d.selDone&&!mobileMode())select(d.node);
       }else if(!d.selDone)select(d.node);
-    }else moveSync(d.node); /* simpan posisi akhir ke server */
+    }else{moveSync(d.node);histCommit();} /* posisi akhir ke server + masuk riwayat */
   }
   if(wireDrag&&e.pointerId===wireDrag.pid)endWireDrag();
 });
@@ -1076,6 +1091,7 @@ function deleteNode(node){
   gates.delete(node.id);
   if(selected===node){selected=null;renderInspector();}
   refreshStats();updateEmptyHint();
+  histCommit();
   send('delete_node',{node:node.id});
 }
 function clearAll(){
@@ -1085,6 +1101,7 @@ function clearAll(){
   wires.clear();gates.clear();
   selected=null;renderInspector();
   refreshStats();updateEmptyHint();fitView();
+  histCommit();
   send('clear',{});
 }
 /* bangun ulang seluruh kanvas dari graph milik server (restore / preset) */
@@ -1107,7 +1124,84 @@ function rebuildAll(g,fit){
   });
   renderInspector();
   refreshStats();updateEmptyHint();
+  if(!hist.restoring)histCommit(); /* keadaan awal & muat preset ikut masuk riwayat */
   if(fit!==false)fitView();
+}
+
+/* ---------- undo / redo: riwayat cuplikan rangkaian ----------
+   Setiap mutasi (taruh, hapus, sambung, putus, rewire, invert,
+   pindah, preset, bersihkan) disimpan sebagai cuplikan graph;
+   undo/redo mengirim set_graph ke server agar mesin simulasi
+   dan autosave SQLite tetap konsisten. Toggle saklar sengaja
+   tidak masuk riwayat (itu aksi "menjalankan", bukan merangkai). */
+const zoomCtrlEl=document.getElementById('zoomCtrl');
+const hist={stack:[],idx:-1,max:80,restoring:false};
+function snapGraph(){
+  return JSON.stringify({
+    nodes:[...gates.values()].map(n=>({id:n.id,type:n.type,label:n.label,
+      x:Math.round(n.x),y:Math.round(n.y),on:!!n.on,out:n.out||0,
+      inVals:n.inVals.slice(),delay:n.delay||85})),
+    wires:[...wires.values()].map(w=>({id:w.id,from:w.from,to:w.to,toPin:w.toPin,value:w.value||0}))
+  });
+}
+function histCommit(){
+  if(hist.restoring)return;
+  const s=snapGraph();
+  if(hist.stack[hist.idx]===s)return;
+  hist.stack=hist.stack.slice(0,hist.idx+1);
+  hist.stack.push(s);
+  if(hist.stack.length>hist.max)hist.stack.shift();
+  hist.idx=hist.stack.length-1;
+  updateUndoUI();
+}
+function histApply(s){
+  const g=JSON.parse(s);
+  hist.restoring=true;
+  send('set_graph',{graph:g}).then(()=>{hist.restoring=false;}).catch(()=>{hist.restoring=false;});
+  clearTimeline();cancelGestures();
+  rebuildAll(g,false);
+  /* pastikan hasil pemulihan tampak: bila seluruh konten di luar pandangan → fit */
+  if(gates.size){
+    let minx=1e9,miny=1e9,maxx=-1e9,maxy=-1e9;
+    for(const n of gates.values()){
+      const gg=nodeGeom(n.type);
+      minx=Math.min(minx,n.x);miny=Math.min(miny,n.y);
+      maxx=Math.max(maxx,n.x+gg.w);maxy=Math.max(maxy,n.y+gg.h+22);
+    }
+    const vx0=-view.x/view.k,vy0=-view.y/view.k;
+    const visible=maxx>vx0&&minx<vx0+worldW()&&maxy>vy0&&miny<vy0+worldH();
+    if(!visible)fitView();
+  }else fitView();
+  updateUndoUI();
+}
+function undo(){
+  if(hist.idx<=0){toast('Tidak ada langkah untuk di-urungkan');return;}
+  hist.idx--;histApply(hist.stack[hist.idx]);
+}
+function redo(){
+  if(hist.idx>=hist.stack.length-1){toast('Tidak ada langkah untuk di-ulangi');return;}
+  hist.idx++;histApply(hist.stack[hist.idx]);
+}
+function updateUndoUI(){
+  const u=document.getElementById('uUndo'),r=document.getElementById('uRedo');
+  if(u)u.disabled=hist.idx<=0;
+  if(r)r.disabled=hist.idx>=hist.stack.length-1;
+}
+document.getElementById('uUndo').addEventListener('click',undo);
+document.getElementById('uRedo').addEventListener('click',redo);
+/* ---------- angkat ikon kontrol di mobile saat sheet INSTRUKSI terbuka ----------
+   Sheet menutupi pojok kanan-bawah; klaster zoom/undo-redo naik ke atas sheet
+   dan turun kembali saat sheet ditutup. */
+function syncCtrlLift(){
+  if(!mobileMode()||!insp.classList.contains('open')){zoomCtrlEl.style.transform='';return;}
+  const wr=wrap.getBoundingClientRect();
+  /* pakai kotak LAYOUT (offsetTop/offsetHeight) — tak terpengaruh animasi transform.
+     Target: dasar klaster 10px di atas PUNCAK sheet. */
+  const par=insp.offsetParent||document.body;
+  const sheetTop=par.getBoundingClientRect().top+insp.offsetTop;
+  const zcBottom=wr.top+zoomCtrlEl.offsetTop+zoomCtrlEl.offsetHeight; /* dasar klaster (viewport, layout) */
+  const lift=Math.max(0,zcBottom-sheetTop+10);
+  zoomCtrlEl.style.transform=lift>0?`translateY(${-lift}px)`:'';
 }
 
 /* ---------- palette komponen + penggulung ---------- */
@@ -1277,8 +1371,8 @@ function placeFromPalette(type,cx,cy){
 const insBody=document.getElementById('insBody');
 const insp=document.getElementById('inspector');
 const sheetTitle=document.getElementById('sheetTitle');
-function openSheet(){insp.classList.add('open');syncInsExpand();}
-function closeSheet(){insp.classList.remove('open');syncInsExpand();}
+function openSheet(){insp.classList.add('open');syncInsExpand();syncCtrlLift();}
+function closeSheet(){insp.classList.remove('open');syncInsExpand();syncCtrlLift();}
 function syncInsExpand(){
   const show=mobileMode()?(!insp.classList.contains('open')&&!insp.classList.contains('collapsed'))
                          :insp.classList.contains('collapsed');
@@ -1310,6 +1404,7 @@ const GUIDE_HTML=`
     <li><span class="no">05</span><span><b>Klik gerbang</b> untuk tabel kebenaran.</span></li>
     <li><span class="no">06</span><span><b>Scroll / cubit</b> untuk zoom — seret area kosong untuk menggeser kanvas.</span></li>
     <li><span class="no">07</span><span><b>Muat contoh</b> dari menu CONTOH untuk mulai cepat. Rangkaian tersimpan otomatis.</span></li>
+    <li><span class="no">08</span><span><b>Salah taruh / salah sambung?</b> Tekan tombol <b>↶ ↷</b> di kanan bawah — urungkan & ulangi langkah (desktop: Ctrl+Z / Ctrl+Y).</span></li>
   </ol>
 </div>`;
 function renderInspector(){
@@ -1348,6 +1443,7 @@ function renderInspector(){
   document.getElementById('insDel').addEventListener('click',()=>deleteNode(selected));
   const tg=document.getElementById('insTgl');
   if(tg)tg.addEventListener('click',()=>toggleSwitch(selected));
+  syncCtrlLift(); /* tinggi sheet bisa berubah — posisi ikon kontrol disesuaikan */
 }
 function refreshInspectorLive(){
   if(!selected)return;
@@ -1428,10 +1524,12 @@ clearBtn.addEventListener('click',()=>{
 });
 document.addEventListener('keydown',e=>{
   if(/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName))return;
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&!e.shiftKey){e.preventDefault();undo();return;}
+  if((e.ctrlKey||e.metaKey)&&(e.key.toLowerCase()==='y'||(e.shiftKey&&e.key.toLowerCase()==='z'))){e.preventDefault();redo();return;}
   if(e.key==='Delete'||e.key==='Backspace'){if(selected)deleteNode(selected);}
   if(e.key==='Escape'){closeMenu();cancelPalAct();cancelGestures();clearSelection();}
 });
-window.addEventListener('resize',()=>{layoutChrome();closeMenu();updatePalScrollUI();syncInsExpand();});
+window.addEventListener('resize',()=>{layoutChrome();closeMenu();updatePalScrollUI();syncInsExpand();syncCtrlLift();});
 
 /* ---------- mulai ---------- */
 buildPalette();

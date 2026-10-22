@@ -377,6 +377,22 @@ class Circuit:
             g = self.build_preset(str(args.get('key', '')))
             return {'graph': g, 'events': []}
 
+        if cmd == 'set_graph':
+            # Ganti seluruh graph (dipakai UNDO/REDO klien). Parsing memakai
+            # from_graph agar validasi identik dengan pemulihan SQLite; state
+            # simulasi di-reset (heap/seq/kosong) karena topologi baru.
+            g = args.get('graph') or {}
+            c2 = Circuit.from_graph(self.id, self.name, g)
+            self.nodes = c2.nodes
+            self.wires = c2.wires
+            self._ctr = c2._ctr
+            self.heap = []
+            self.seq = {}
+            self.clock = 0
+            self.t0 = 0
+            self.dirty = True
+            return {'events': []}
+
         raise ApiError(f'Perintah tidak dikenal: {cmd}')
 
     def run_command(self, cmd, args):

@@ -182,3 +182,31 @@ Work Log:
 
 Stage Summary:
 - Batas posisi kini NOL: node bisa digeser/ditaruh di mana pun pada zoom & pan berapa pun, mengikuti jari 1:1 — tidak ada lagi batas yang menyusut saat zoom-in. Hanya static/index.html berubah (server tak perlu restart).
+
+---
+Task ID: 2k
+Agent: Z.ai Code (main)
+Task: Fitur UNDO/REDO dekat zoom in/out + mobile — ikon kontrol lebih ke bawah & ikut naik saat INSTRUKSI dipanggil.
+
+Work Log:
+- Server (engine.py): command baru `set_graph` — mengganti seluruh graph via Circuit.from_graph (validasi identik pemulihan SQLite), reset heap/seq/clock, dirty→autosave. Teruji curl: replace graph, tersimpan SQLite, counter ID aman (n9→n10 tanpa bentrok).
+- Server di-restart (kill pid lama; TERNYATA proses setsid/nohup dari tool call selalu dibunuh antar-panggilan di sandbox — cara yang BETAHAN: subshell biasa `(bun run dev > log &)` dari shell persisten; server asli boot diluncurkan .zscripts/dev.sh via `bun run dev` per mini-service).
+- Klien (static/index.html): modul riwayat snapshot-graph (maks 80, dedup string, flag restoring):
+  - snapGraph() = nodes(id/type/label/x/y/on/out/inVals/delay)+wires(id/from/to/toPin/value); buildNode kini menyimpan delay agar snapshot setia.
+  - histCommit() dipasang di SEMUA mutasi: addGate, deleteNode, clearAll, connect, disconnect, rewire, doInvert, drag-end (moveSync), rebuildAll (guard !hist.restoring → seed awal & muat preset ikut riwayat). Toggle saklar sengaja TIDAK masuk riwayat (aksi "menjalankan", bukan merangkai).
+  - histApply(): kirim set_graph (mesin simulasi + SQLite ikut), clearTimeline+cancelGestures, rebuildAll tanpa fit; bila seluruh konten di luar viewport → fitView otomatis (mencegah kanvas "kosong" setelah undo).
+  - connect/rewire mengganti kabel lama di pin memakai detachWireLocal (server memang otomatis melepas kabel lama) — mencegah entri riwayat antara ganda.
+  - undo/redo + shortcut Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z (diGuard dari input/select/textarea); tombol disabled saat ujung riwayat.
+  - UI: baris .zrow [↶ ↷] + pemisah .zdiv di atas tombol zoom dalam klaster #zoomCtrl (satu kolom konsisten desktop & mobile); ikon lucide undo-2/redo-2; panduan poin 08 baru.
+- Mobile (permintaan user): #zoomCtrl turun dari bottom 92px → calc(46px+safe-area) — tepat di atas chip ‹ INSTRUKSI (bottom 8px); z-index 50. Baru: syncCtrlLift() — saat sheet INSTRUKSI terbuka, klaster di-translateY ke atas PUNCAK sheet +10px (diukur dari kotak LAYOUT offsetTop/offsetHeight agar kebal animasi transform), dipanggil dari openSheet/closeSheet/renderInspector/resize; transisi transform .26s serasi sheet; kembali turun saat sheet ditutup.
+- Bugfix saat verifikasi: formula lift pertama memakai dasar sheet (offsetTop+offsetHeight) → lift hanya 18px, klaster masih tertutup sheet; diperbaiki ke puncak sheet (offsetTop saja) → lift tepat, gap 10px.
+- Verifikasi agent-browser:
+  - Mobile 390×780: awal undo/redo disabled; ketuk SAKLAR → 1 gerbang, undo enabled; undo → 0; redo → 1. Reload → riwayat segar (undo disabled — by design, riwayat per-sesi). Sheet terbuka → klaster naik (translateY(-362px), dasar klaster 10px di atas puncak sheet, screenshot v-2k-sheet-lift.png); undo/redo bisa diklik saat terangkat; sheet menutup sendiri setelah undo (seleksi direset rebuild — konsisten perilaku load preset). Ganti isi sheet panduan→detail SAKLAR → lift ikut dihitung ulang (gap 10px). Sheet tertutup → klaster turun ke posisi normal.
+  - Desktop 1280×800: klaster tetap kanan-bawah canvasWrap (di atas statusbar); taruh AND; sambung kabel SAKLAR→AND via mouse; wires=1; Ctrl+Z → kabel hilang (gerbang utuh); Ctrl+Y → kembali; Ctrl+Shift+Z no-op di ujung; pilih AND + Delete → 2 gerbang/0 kabel; Ctrl+Z → 3 gerbang/1 kabel (kabel ikut pulih); muat preset Half Adder → 6/6; Ctrl+Z → 3/1; Ctrl+Y → 6/6.
+  - Konsistensi server: setelah redo klien 6/6, GET /api/session CID sama → 6/6; setelah BERSIHKAN dua-langkah → klien 0/0 & server 0/0 (autosave benar). errors/console bersih; dev.log normal.
+
+Stage Summary:
+- UNDO/REDO fungsional penuh (tombol ↶↷ di klaster zoom kanan-bawah + Ctrl+Z/Y/Shift+Z), mencakup taruh/hapus/pindah/sambung/putus/rewire/invert/preset/bersihkan; mesin simulasi Python & SQLite ikut konsisten via command set_graph; toggle saklar tidak masuk riwayat.
+- Mobile: klaster kontrol kini lebih dekat ke bawah (di atas chip INSTRUKSI) dan otomatis naik 10px di atas sheet INSTRUKSI saat dipanggil, turun mulus saat ditutup.
+- Catatan lingkungan: restart mini-service Python harus pakai subshell `(bun run dev … &)` — setsid/nohup dibunuh antar panggilan tool.
+- Artefak: engine.py (+set_graph), static/index.html (modul riwayat, tombol, syncCtrlLift, panduan 08), screenshot v-2k-sheet-lift.png & v-2k-desktop.png. Hanya 2 file itu berubah.
