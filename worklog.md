@@ -58,3 +58,16 @@ Work Log:
 
 Stage Summary:
 - Logo kini teks murni "LogicaLo" tanpa bullet; hanya static/index.html yang berubah.
+
+---
+Task ID: 2c
+Agent: Z.ai Code (main)
+Task: Panel "INSPEKTUR" → "INSTRUKSI" + ringkas poin CARA PAKAI jadi 5 kalimat pendek.
+
+Work Log:
+- Ganti 4 titik teks: i-head desktop, sheet-title mobile (statis), sheetTitle dinamis di JS, dan isi GUIDE_HTML.
+- 5 poin baru satu kalimat each (geser/tarik garis/klik saklar/klik kanan/klik gerbang); g-tip dipadatkan jadi MULAI CEPAT + autosave.
+- Verifikasi screenshot: render benar, layout aman.
+
+Stage Summary:
+- Hanya static/index.html berubah; fungsi inspektur (tabel kebenaran, status lampu, hapus) tak tersentuh.

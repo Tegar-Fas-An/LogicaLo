@@ -371,10 +371,10 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
   </section>
   <aside id="inspector">
     <div class="sheet-bar">
-      <span class="sheet-title" id="sheetTitle">INSPEKTUR</span>
+      <span class="sheet-title" id="sheetTitle">INSTRUKSI</span>
       <button class="sheet-x" id="sheetClose" aria-label="Tutup inspektur"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
     </div>
-    <div class="i-head">INSPEKTUR</div>
+    <div class="i-head">INSTRUKSI</div>
     <div id="insBody"></div>
   </aside>
 </main>
@@ -1259,16 +1259,16 @@ const GUIDE_HTML=`
 <div class="guide">
   <div class="g-title">CARA PAKAI</div>
   <ol>
-    <li><span class="no">01</span><span><b>Seret</b> komponen dari panel ke kanvas — atau klik untuk menaruhnya. Panel penuh? <b>Gulir</b>: roda mouse, panah ‹ ›, atau usap jari. Di ujung daftar, tarik terus untuk langsung mengangkat komponen (atau tekan lama).</span></li>
-    <li><span class="no">02</span><span><b>Tarik garis</b> dari pin keluaran ke pin masukan untuk menyambung. Tarik kabel yang sudah jadi untuk memindahnya; lepas di ruang kosong untuk memutus.</span></li>
-    <li><span class="no">03</span><span><b>Klik saklar</b> untuk mengirim sinyal 1 — pulsa kuning merambat dan <b>lampu menyala</b> dengan cahaya berdenyut.</span></li>
-    <li><span class="no">04</span><span><b>Klik kanan</b> (mouse) atau <b>tekan lama</b> (layar sentuh) pada komponen untuk membuka menu <b>HAPUS · INVERT · BATAL</b> di sampingnya. Pada mouse, tekan lama kiri sengaja tidak berpengaruh.</span></li>
-    <li><span class="no">05</span><span>Pilih gerbang untuk membuka <b>tabel kebenaran</b>-nya. Kanvas bisa digeser (seret area kosong) dan di-zoom (scroll / cubit dua jari). <kbd>Del</kbd> menghapus, <kbd>Esc</kbd> membatalkan.</span></li>
+    <li><span class="no">01</span><span><b>Geser</b> komponen dari panel untuk menaruh objek.</span></li>
+    <li><span class="no">02</span><span><b>Tarik garis</b> antar pin untuk menyambung.</span></li>
+    <li><span class="no">03</span><span><b>Klik saklar</b> untuk mengirim sinyal 1.</span></li>
+    <li><span class="no">04</span><span><b>Klik kanan / tekan lama</b> untuk menu: hapus · invert.</span></li>
+    <li><span class="no">05</span><span><b>Klik gerbang</b> untuk tabel kebenaran.</span></li>
   </ol>
-  <div class="g-tip"><b>INVERT</b> menukar gerbang dengan komplemennya (AND↔NAND, OR↔NOR, XOR↔XNOR) atau mengalihkan saklar. <b>MULAI CEPAT:</b> muat "SR Latch" dari menu CONTOH lalu klik saklar S — rangkaian mengingat keadaannya. Tombol ⌂ di kanan bawah memasangkan seluruh rangkaian ke layar. Mesin simulasi <b>berjalan di server Python</b> — rangkaian tersimpan otomatis ke SQLite dan dipulihkan saat halaman dibuka lagi.</div>
+  <div class="g-tip"><b>MULAI CEPAT:</b> muat contoh dari menu CONTOH. Rangkaian tersimpan otomatis di server — pulih sendiri saat halaman dibuka lagi.</div>
 </div>`;
 function renderInspector(){
-  sheetTitle.textContent=selected?`INSPEKTUR — ${TYPES[selected.type].name}`:'INSPEKTUR';
+  sheetTitle.textContent=selected?`INSTRUKSI — ${TYPES[selected.type].name}`:'INSTRUKSI';
   if(!selected){
     insBody.innerHTML=GUIDE_HTML;
     if(mobileMode())closeSheet();
