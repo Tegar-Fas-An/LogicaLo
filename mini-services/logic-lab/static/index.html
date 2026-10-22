@@ -63,6 +63,13 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .p-head,.i-head{font-size:10px;letter-spacing:.26em;padding:14px 16px 10px;color:var(--ink);border-bottom:1px solid var(--line)}
 .p-head{display:flex;justify-content:space-between;align-items:baseline}
 .p-head small{color:var(--ink2);letter-spacing:.1em}
+.i-head{display:flex;justify-content:space-between;align-items:center}
+#insToggle{width:20px;height:20px;display:flex;align-items:center;justify-content:center;
+  color:var(--ink2);transition:color .12s}
+#insToggle:hover{color:var(--ink)}
+#insToggle svg{transition:transform .18s}
+#inspector.collapsed #insToggle svg{transform:rotate(-90deg)}
+#inspector.collapsed #insBody{display:none}
 
 /* ---------- penggulung panel komponen ---------- */
 #palScroller{flex:1;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
@@ -374,7 +381,7 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
       <span class="sheet-title" id="sheetTitle">INSTRUKSI</span>
       <button class="sheet-x" id="sheetClose" aria-label="Tutup inspektur"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
     </div>
-    <div class="i-head">INSTRUKSI</div>
+    <div class="i-head"><span>INSTRUKSI</span><button id="insToggle" aria-controls="insBody" aria-expanded="true" aria-label="Ciutkan instruksi"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button></div>
     <div id="insBody"></div>
   </aside>
 </main>
@@ -1037,6 +1044,7 @@ function select(n,opts={}){
   selected=n;
   if(n){
     n.el.classList.add('selected');
+    insp.classList.remove('collapsed');
     if(mobileMode()&&!opts.silent)openSheet();
   }
   renderInspector();
@@ -1254,18 +1262,23 @@ const sheetTitle=document.getElementById('sheetTitle');
 function openSheet(){insp.classList.add('open');}
 function closeSheet(){insp.classList.remove('open');}
 document.getElementById('sheetClose').addEventListener('click',closeSheet);
+document.getElementById('insToggle').addEventListener('click',function(){
+  const c=insp.classList.toggle('collapsed');
+  this.setAttribute('aria-expanded',String(!c));
+});
 const IC_TRASH='<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg>';
 const GUIDE_HTML=`
 <div class="guide">
   <div class="g-title">CARA PAKAI</div>
   <ol>
-    <li><span class="no">01</span><span><b>Geser</b> komponen dari panel untuk menaruh objek.</span></li>
+    <li><span class="no">01</span><span><b>Tarik</b> komponen dari panel untuk menaruh objek.</span></li>
     <li><span class="no">02</span><span><b>Tarik garis</b> antar pin untuk menyambung.</span></li>
     <li><span class="no">03</span><span><b>Klik saklar</b> untuk mengirim sinyal 1.</span></li>
     <li><span class="no">04</span><span><b>Klik kanan / tekan lama</b> untuk menu: hapus · invert.</span></li>
     <li><span class="no">05</span><span><b>Klik gerbang</b> untuk tabel kebenaran.</span></li>
+    <li><span class="no">06</span><span><b>Scroll / cubit</b> untuk zoom — seret area kosong untuk menggeser kanvas.</span></li>
+    <li><span class="no">07</span><span><b>Muat contoh</b> dari menu CONTOH untuk mulai cepat. Rangkaian tersimpan otomatis.</span></li>
   </ol>
-  <div class="g-tip"><b>MULAI CEPAT:</b> muat contoh dari menu CONTOH. Rangkaian tersimpan otomatis di server — pulih sendiri saat halaman dibuka lagi.</div>
 </div>`;
 function renderInspector(){
   sheetTitle.textContent=selected?`INSTRUKSI — ${TYPES[selected.type].name}`:'INSTRUKSI';

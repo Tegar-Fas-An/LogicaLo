@@ -71,3 +71,18 @@ Work Log:
 
 Stage Summary:
 - Hanya static/index.html berubah; fungsi inspektur (tabel kebenaran, status lampu, hapus) tak tersentuh.
+
+---
+Task ID: 2d
+Agent: Z.ai Code (main)
+Task: Perbaikan teks panduan + info zoom/scroll + MULAI CEPAT jadi poin + tombol minimize panel INSTRUKSI.
+
+Work Log:
+- Poin 01 "Geser" → "Tarik" (sesuai aksi sebenarnya).
+- Tambah poin 06 (scroll/cubit = zoom, seret area kosong = geser kanvas) & 07 (muat contoh CONTOH + autosave); kotak g-tip MULAI CEPAT dihapus.
+- Tombol minimize (chevron) di i-head panel INSTRUKSI: toggle class .collapsed → #insBody display:none; ikon berotasi -90°; aria-expanded diperbarui.
+- Auto-expand saat memilih gerbang baru (di select()) agar info komponen/tabel kebenaran selalu terlihat.
+- Verifikasi browser: 7 poin tampil, collapse/expand jalan, auto-expand saat taruh saklar dari palette jalan; kanvas sisa uji dibersihkan (BERSIHKAN → YAKIN?) dan autosave OK.
+
+Stage Summary:
+- Panel INSTRUKSI kini collapsible; konten panduan 7 poin pendek. Hanya static/index.html berubah.
