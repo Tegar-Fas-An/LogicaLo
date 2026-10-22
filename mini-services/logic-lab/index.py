@@ -227,7 +227,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     httpd = ThreadingHTTPServer((HOST, PORT), Handler)
     httpd.daemon_threads = True
-    print(f'[logic-lab] LOGIKA/LAB v2.0 — mesin simulasi Python siap di http://{HOST}:{PORT}')
+    print(f'[logic-lab] LogicaLo v2.0 — mesin simulasi Python siap di http://{HOST}:{PORT}')
     print(f'[logic-lab] SQLite: {os.path.abspath(DB_PATH)}')
     sys.stdout.flush()
     try:

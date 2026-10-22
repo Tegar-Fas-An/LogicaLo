@@ -26,3 +26,22 @@ Stage Summary:
 - Akses via preview: `/` (Next.js) me-redirect ke `/lab?XTransformPort=3001` (Python). Jalankan manual di luar sandbox: `cd mini-services/logic-lab && python3 index.py` lalu buka http://localhost:3001 — bekerja tanpa gateway sama sekali.
 - Artefak: mini-services/logic-lab/{index.py, engine.py, store.py, presets.py, package.json, static/index.html}, db/logiclab.db, src/app/page.tsx (redirect).
 - Semua fitur asli v1.3.2 dipertahankan; status bar kini menampilkan "SERVER PYTHON · DB ✓" (flash "TERSIMPAN ✓" saat autosave).
+
+---
+Task ID: 2
+Agent: Z.ai Code (main)
+Task: Rebranding "LOGIKA/LAB" menjadi "LogicaLo" + tema UI dominan kehijauan + warna ON rangkaian menjadi kuning emas yang serasi.
+
+Work Log:
+- Mengganti judul header: "LOGIKA /LAB" → "LogicaLo" (Logica abu-abu sage #7B8474, Lo hijau emerald #2F9E5B) dengan struktur span bertingkat agar flex gap tidak memisahkan kata; kotak bullet header kini hijau.
+- Memilih palet referensi "Sage & Emerald" (paper#EDF2E3, panel#F8FAF1, ink#1E251B, ink2#6F7B66, line#CDD7BC, line2#B5C29E, accent#2F9E5B, accent-deep#1F7A43) — UI krom (header, panel, garis, tombol aktif, seleksi, live-dot, hint, progress bar, menu konteks) kini hijau; warna shadow di-tint rgba(30,37,27,*).
+- Menambah variabel --on:#EAB308 (kuning emas) & --on-deep:#A16207 khusus state rangkaian bernilai 1/On: pin.on, knob saklar, kabel .w-vis.on, jari-jari & cincin lampu, baris aktif tabel kebenaran, inspektur "1 (ON)". Warna objek rangkaian saat padam (kabel kelabu, bohlam krem) sengaja dipertahankan.
+- Gradien lampu diperbarui ke keluarga kuning (int #FFFCE0→#FFD84D→#E39B00; halo #FFD34D/#F7C948) — cahaya tetap "membara" tapi berbasis kuning.
+- Menambah favicon SVG inline (kotak hijau "Lo") + meta theme-color #EDF2E3.
+- Memperbarui semua teks branding: <title>, watermark kanvas ("LogicaLo · MESIN PYTHON · v2.0"), toast selamat datang, komentar header JS, print startup Python (index.py), serta dua teks panduan yang menyebut "oranye" → "kuning".
+- Verifikasi agent-browser via http://localhost:81/lab?XTransformPort=3001 (desktop 1280px & mobile 390px): judul render benar; preset Half Adder dimuat server; klik saklar A → kabel/pin kuning beranimasi, lampu JUMLAH menyala kuning berdenyut, CARRY tetap padam (logika benar); inspektur menampilkan "1 (ON)" emas; restore/autosave SQLite tetap jalan ("SERVER PYTHON · TERSIMPAN ✓"); console & page errors bersih.
+
+Stage Summary:
+- Brand & tema baru aktif tanpa mengubah perilaku fungsional apa pun; mesin simulasi, API, dan persistensi tak tersentuh (hanya teks konsol Python).
+- Artefak: mini-services/logic-lab/static/index.html (palette, title, favicon, gradien, teks panduan), mini-services/logic-lab/index.py (print startup).
+- Skema warna final: hijau emerald #2F9E5B/#1F7A43 untuk UI, kuning emas #EAB308/#A16207 untuk state ON rangkaian, objek padam tidak berubah.
