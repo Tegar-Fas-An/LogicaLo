@@ -1411,7 +1411,9 @@ function renderInspector(){
   sheetTitle.textContent=selected?`INSTRUKSI — ${TYPES[selected.type].name}`:'INSTRUKSI';
   if(!selected){
     insBody.innerHTML=GUIDE_HTML;
-    if(mobileMode())closeSheet();
+    /* mobile: sheet TIDAK menutup sendiri saat kanvas kosong ditekan (deselect) —
+       isi sheet cukup kembali ke panduan CARA PAKAI. Satu-satunya cara menutup
+       sheet adalah tombol minimize (✕ di sheet-bar / chip ‹ INSTRUKSI). */
     return;
   }
   const t=selected.type;

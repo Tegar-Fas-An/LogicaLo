@@ -210,3 +210,25 @@ Stage Summary:
 - Mobile: klaster kontrol kini lebih dekat ke bawah (di atas chip INSTRUKSI) dan otomatis naik 10px di atas sheet INSTRUKSI saat dipanggil, turun mulus saat ditutup.
 - Catatan lingkungan: restart mini-service Python harus pakai subshell `(bun run dev … &)` — setsid/nohup dibunuh antar panggilan tool.
 - Artefak: engine.py (+set_graph), static/index.html (modul riwayat, tombol, syncCtrlLift, panduan 08), screenshot v-2k-sheet-lift.png & v-2k-desktop.png. Hanya 2 file itu berubah.
+
+---
+Task ID: 2m
+Agent: Z.ai Code (main)
+Task: Mobile — sheet INSTRUKSI minimize sendiri saat kanvas kosong ditekan; buat sheet hanya menutup lewat tombol minimize.
+
+Work Log:
+- Diagnosa: satu-satunya jalur auto-close adalah renderInspector() — saat seleksi kosong (terjadi saat tap kanvas kosong → deselect, juga setelah hapus node/undo/redo/preset) mobile memanggil closeSheet() sehingga sheet menutup sendiri. Grep mengonfirmasi hanya 4 situs closeSheet: definisi, listener #sheetClose, listener #insToggle (collapse), dan renderInspector.
+- Cek CSS #inspector mobile: default tertutup (translateY(100%+80px)), hanya .open yang menampilkan — jadi menghapus auto-close TIDAK membuat sheet terbuka saat load fresh (openSheet hanya dari chip ‹ INSTRUKSI).
+- Fix: hapus `if(mobileMode())closeSheet();` di renderInspector() cabang !selected, ganti komentar penjelas (sheet cukup kembali ke isi panduan CARA PAKAI; satu-satunya cara menutup = tombol minimize ✕ di sheet-bar / chip ‹ INSTRUKSI).
+- Verifikasi agent-browser mobile 390x780 (touch synthetic pointerType:'touch'):
+  - Load fresh: open=false (sheet tertutup, tidak berubah).
+  - Chip ‹ INSTRUKSI → open=true, judul INSTRUKSI (panduan).
+  - Tap kanvas kosong → open MASIH true, judul kembali INSTRUKSI, .guide terlihat (bug hilang).
+  - Taruh SAKLAR via tap palette (sheet sedang terbuka) → detail "INSTRUKSI — SAKLAR" tampil di tempat; tap kanvas kosong lagi → sheet tetap terbuka, kembali ke panduan.
+  - Tombol ✕ (sheetClose) → open=false, chip #insExpand muncul kembali — satu-satunya pintu tutup.
+  - Screenshot upload/v-2m-stays-open.png (sheet terbuka pasca-tap kanvas; klaster undo/redo tetap terangkat di atas sheet — perilaku 2k/2l utuh).
+  - Desktop 1280x800: klik kanvas kosong normal (panggilan lama memang ber-gate mobileMode(), desktop tak tersentuh). errors/console kosong; dev.log bersih; kanvas dibersihkan dua-langkah selesai tes (autosave OK).
+
+Stage Summary:
+- Sheet INSTRUKSI mobile kini TIDAK PERNAH menutup sendiri: tap kanvas kosong/deselect/hapus node/undo hanya mengganti isi sheet (detail ⇄ panduan). Penutupan eksplisit via ✕ (sheetClose) atau chip ciutkan.
+- Hanya static/index.html berubah (renderInspector, 4 baris). Server & mesin simulasi tidak tersentuh.
