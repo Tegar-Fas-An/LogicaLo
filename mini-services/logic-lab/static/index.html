@@ -1408,6 +1408,10 @@ const GUIDE_HTML=`
   </ol>
 </div>`;
 function renderInspector(){
+  /* ikon ‹ INSTRUKSI selalu disinkronkan (bug 2m: dulu ikon hanya ikut
+     disetel lewat closeSheet saat init — setelah auto-close dihapus,
+     chip tidak pernah muncul di mobile saat load fresh). */
+  syncInsExpand();
   sheetTitle.textContent=selected?`INSTRUKSI — ${TYPES[selected.type].name}`:'INSTRUKSI';
   if(!selected){
     insBody.innerHTML=GUIDE_HTML;

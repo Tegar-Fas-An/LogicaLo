@@ -232,3 +232,23 @@ Work Log:
 Stage Summary:
 - Sheet INSTRUKSI mobile kini TIDAK PERNAH menutup sendiri: tap kanvas kosong/deselect/hapus node/undo hanya mengganti isi sheet (detail ⇄ panduan). Penutupan eksplisit via ✕ (sheetClose) atau chip ciutkan.
 - Hanya static/index.html berubah (renderInspector, 4 baris). Server & mesin simulasi tidak tersentuh.
+
+---
+Task ID: 2m2
+Agent: Z.ai Code (main)
+Task: Ikon ‹ INSTRUKSI hilang (laporan user) — kembalikan visibilitas chip.
+
+Work Log:
+- Akar masalah: REGRESI dari Task 2m. Base CSS #insExpand memakai display:none; dulu chip disetel 'flex' saat init karena renderInspector() (init) memanggil closeSheet() → syncInsExpand(). Setelah auto-close dihapus (2m), TIDAK ADA satupun pemanggil syncInsExpand() di urutan init → chip permanen tak terlihat di mobile. Bukti terlewat di verifikasi 2m: getBoundingClientRect chip = 0,0 (elemen display:none) dan klik programatik .click() tetap menjalankan listener sehingga tes sempat "lolos".
+- Fix: tambah syncInsExpand() di baris pertama renderInspector() (dengan komentar) — renderInspector dipanggil di init (baris "mulai"), select/deselect, delete, clearAll, dan rebuildAll, sehingga chip selalu sinkron di semua jalur; tidak ada perubahan perilaku lain (syncInsExpand murni membaca class open/collapsed + mobileMode).
+- Verifikasi agent-browser mobile 390x780 (load fresh):
+  - Chip TERLIHAT: computed display:flex, rect [287,679,93,25], dalam viewport (kanan-bawah, di atas palet).
+  - Hit-test document.elementFromPoint di tengah chip → BUTTON#insExpand sendiri (tidak tertutup palet/klaster zoom); klik koordinat nyata → sheet terbuka (open:true).
+  - Regresi 2m utuh: tap kanvas kosong → sheet TETAP terbuka; ✕ → tertutup, chip display:flex kembali.
+  - Desktop 1280x800: sidebar tampil normal; chip default none, muncul flex saat panel diciutkan (rect 1175,66), hilang lagi saat dibuka — tak tersentuh regresi.
+  - errors kosong; kanvas bersih (gates=0, autosave OK); browser ditutup.
+- Artefak: screenshot upload/v-2m2-chip-back.png (load fresh mobile, chip kembali terlihat). Hanya static/index.html berubah (+1 pemanggilan + komentar).
+
+Stage Summary:
+- Pelajaran: klik programatik pada elemen display:none tetap "berhasil" — verifikasi UI wajib cek computed display/rect/hit-test, bukan hanya hasil .click().
+- Chip ‹ INSTRUKSI kini tersinkron lewat renderInspector() sehingga mustahil hilang di jalur mana pun (init, restore sesi, undo/redo, preset, bersihkan).
