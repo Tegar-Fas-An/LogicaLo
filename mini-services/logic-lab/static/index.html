@@ -146,6 +146,7 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .pin.drop{stroke:var(--accent);fill:rgba(47,158,91,.25);r:7.5px}
 .selrect{fill:rgba(47,158,91,.05);stroke:var(--accent);stroke-width:1.3;stroke-dasharray:5 3;
   display:none;pointer-events:none}
+.nhit{fill:none;pointer-events:all}
 .node.selected .selrect{display:block}
 
 /* saklar */
@@ -322,6 +323,7 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
   #chipCounts{display:block}
   #zoomCtrl{bottom:calc(92px + env(safe-area-inset-bottom,0px))}
   #toast{bottom:124px}
+  .pin{r:6.5px}
 }
 @media (max-width:560px){
   .hdr-lab{display:none}
@@ -666,6 +668,9 @@ function buildNodeEl(node){
   g.dataset.id=node.id;
   const inner=el('g',{class:'ninner'},g);
   const geo=nodeGeom(node.type);
+  /* bidang pukul transparan: sentuhan di seluruh kotak node (termasuk bagian
+     cekung/hampa) pasti mengangkat node — bukan menggeser kanvas */
+  el('rect',{class:'nhit',x:-8,y:-8,width:(geo.outX!=null?geo.outX:geo.w)+16,height:geo.h+16,rx:2},inner);
   el('rect',{class:'selrect',x:-8,y:-8,width:(geo.outX!=null?geo.outX:geo.w)+16,height:geo.h+16,rx:2},inner);
 
   if(node.type==='SWITCH'){
@@ -1216,7 +1221,7 @@ function palItemMove(e){
       const cross=a.axis==='x'?Math.abs(dy):Math.abs(dx);
       if(along>=cross){
         a.mode='scroll';clearTimeout(a.timer);a.timer=null;
-      }else{cancelPalAct();return;}
+      }else{palPickup(e.clientX,e.clientY);return;} /* tarik melintang = langsung angkat komponen (tanpa harus tahan dulu) */
     }else return;
   }
   if(a.mode==='scroll'){
@@ -1297,7 +1302,7 @@ const GUIDE_HTML=`
 <div class="guide">
   <div class="g-title">CARA PAKAI</div>
   <ol>
-    <li><span class="no">01</span><span><b>Tarik</b> komponen dari panel untuk menaruh objek.</span></li>
+    <li><span class="no">01</span><span><b>Tarik</b> komponen dari panel ke kanvas — atau <b>ketuk</b> untuk menaruh di tengah.</span></li>
     <li><span class="no">02</span><span><b>Tarik garis</b> antar pin untuk menyambung.</span></li>
     <li><span class="no">03</span><span><b>Klik saklar</b> untuk mengirim sinyal 1.</span></li>
     <li><span class="no">04</span><span><b>Klik kanan / tekan lama</b> untuk menu: hapus · invert.</span></li>

@@ -144,3 +144,23 @@ Work Log:
 
 Stage Summary:
 - Sentuhan komponen di mobile tidak lagi memunculkan INSTRUKSI; satu-satunya pemicu sheet adalah ikon INSTRUKSI — perilaku kini identik dengan desktop. Hanya static/index.html berubah (server Python tak perlu restart).
+
+---
+Task ID: 2i
+Agent: Z.ai Code (main)
+Task: Bugfix mobile — setelah reload, komponen terasa tidak mau digeser maupun ditaruh sampai ikon INSTRUKSI ditekan sekali.
+
+Work Log:
+- Diagnosa: seluruh setup load (buildPalette, applyView, layoutChrome, renderInspector→closeSheet→syncInsExpand, restore server) sudah jalan; tidak ada overlay penghalang (elementFromPoint bersih) dan tidak ada error. Repro dengan PointerEvent sintetis pointerType:'touch' membuktikan tap-taruh, tahan-seret, dan geser node sebenarnya berfungsi — masalahnya di ATURAN GESTUR, bukan inisialisasi:
+  1) palItemMove mode 'pending': tarikan langsung melintang sumbu gulir (ke atas di mobile) dibatalkan diam-diam (cancelPalAct) — hanya tahan-diam 380ms yang mengangkat. Orang otomatis menyeret langsung → "tidak mau ditaruh". Setelah membaca panduan lewat ikon INSTRUKSI, tekniknya berubah (tahan dulu) → terasa "menjadi responsive".
+  2) Kotak node punya zona hampa (mis. sisi kiri gerbang cekung) — sentuhan di sana mengenai gridbg → yang jalan PAN KANVAS, bukan geser node → "tidak mau digeser".
+  3) Pin sentuh r=4.2 (~8px) terlalu kecil untuk jari.
+- Fix di static/index.html:
+  1) palItemMove: tarikan melintang >7px kini langsung palPickup (ghost terangkat seketika) alih-alih dibatalkan; sepan sumbu = tetap gulir; ketuk = tetap taruh di tengah; tahan 380ms tetap berlaku.
+  2) buildNodeEl: tambah rect transparan .nhit (fill:none;pointer-events:all) menutup seluruh kotak node+margin 8px sebagai anak pertama → sentuh di mana pun dalam kotak node pasti mengangkat node; pin tetap prioritas (digambar di atas + stopPropagation).
+  3) CSS mobile: .pin{r:6.5px} di media max-width:820px (target sentuh ~13px).
+  4) Panduan poin 01 diperbarui: "Tarik komponen dari panel ke kanvas — atau ketuk untuk menaruh di tengah."
+- Verifikasi touch sintetis mobile 390x780: tarik langsung ke atas → ghost seketika → diletakkan tepat di titik jatuh; geser horizontal tetap gulir (tanpa ghost, tanpa node); ketuk SAKLAR/NOT tetap menaruh; sentuh tepi kiri node → node pindah, viewG tetap translate(0,0) (tanpa pan); tarik kabel dari pin → preview muncul lalu bersih; pan dari grid kosong tetap jalan. Desktop 1280x800: tarik melintang mengangkat, drop di kanvas menaruh, drop di luar kanvas batal. errors/console bersih; kanvas dibersihkan (autosave OK).
+
+Stage Summary:
+- "Responsiveness" mobile kini benar dari load pertama tanpa perlu buka INSTRUKSI: seret langsung mengangkat komponen, seluruh kotak node bisa digenggam, pin lebih mudah disentuh. Hanya static/index.html berubah (server tak perlu restart).
