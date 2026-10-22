@@ -115,3 +115,16 @@ Work Log:
 
 Stage Summary:
 - State minimize kini benar-benar persisten; detail komponen hanya muncul saat minimize dibatalkan. Hanya static/index.html berubah.
+
+---
+Task ID: 2g
+Agent: Z.ai Code (main)
+Task: Restyle panel INSTRUKSI versi mobile — bottom drawer di atas palette, setengah layar, ikon minimize di atas palette kanan.
+
+Work Log:
+- CSS mobile (max-width:820px): #inspector kini ber-anchored bottom:calc(76px + safe-area) sehingga palette tetap terlihat; max-height:50vh (setengah layar) + overflow-y:auto (scroll); transform hidden state diubah ke translateY(calc(100% + 80px)) agar tidak menyembul di atas palette; .i-head disembunyikan di mobile (cukup sheet-bar + X); posisi #insExpand dipindah ke kanan-bawah canvasWrap tepat di atas palette.
+- JS: helper syncInsExpand() menyatukan visibilitas tombol — desktop: tampil hanya saat collapsed; mobile: tampil kapan pun sheet tidak terbuka. openSheet/closeSheet/insToggle/insExpand kini memanggilnya; tap ikon di mobile selalu openSheet (panduan atau detail komponen terpilih).
+- Verifikasi browser mobile 390px: ikon tampil di atas palette kanan; tap → sheet 354px (~setengah layar) di atas palette berisi 7 poin; X → ikon kembali; ketuk komponen di kanvas → sheet terbuka dengan detail SAKLAR. Desktop 1280px: collapse/expand tak berubah. Kanvas sisa uji dibersihkan + autosave OK.
+
+Stage Summary:
+- Mobile: instruksi jadi bottom drawer (atas palette, 50vh, scrollable) dengan ikon pemicu di kanan-atas palette; desktop tak tersentuh. Hanya static/index.html berubah.
