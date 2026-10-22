@@ -45,3 +45,16 @@ Stage Summary:
 - Brand & tema baru aktif tanpa mengubah perilaku fungsional apa pun; mesin simulasi, API, dan persistensi tak tersentuh (hanya teks konsol Python).
 - Artefak: mini-services/logic-lab/static/index.html (palette, title, favicon, gradien, teks panduan), mini-services/logic-lab/index.py (print startup).
 - Skema warna final: hijau emerald #2F9E5B/#1F7A43 untuk UI, kuning emas #EAB308/#A16207 untuk state ON rangkaian, objek padam tidak berubah.
+
+---
+Task ID: 2b
+Agent: Z.ai Code (main)
+Task: Fine-tune logo LogicaLo — hapus kotak hijau kecil & perbesar font judul.
+
+Work Log:
+- Hapus elemen <i> (kotak 10px) dari .wm beserta rule CSS-nya.
+- Font judul 20px → 26px (desktop), 17px → 21px (≤560px); gap flex dibersihkan karena kini hanya satu child.
+- Verifikasi screenshot: header bersih, layout lain tak terpengaruh.
+
+Stage Summary:
+- Logo kini teks murni "LogicaLo" tanpa bullet; hanya static/index.html yang berubah.
