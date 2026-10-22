@@ -252,3 +252,30 @@ Work Log:
 Stage Summary:
 - Pelajaran: klik programatik pada elemen display:none tetap "berhasil" — verifikasi UI wajib cek computed display/rect/hit-test, bukan hanya hasil .click().
 - Chip ‹ INSTRUKSI kini tersinkron lewat renderInspector() sehingga mustahil hilang di jalur mana pun (init, restore sesi, undo/redo, preset, bersihkan).
+
+---
+Task ID: 2n
+Agent: Z.ai Code (main)
+Task: Mobile — sheet INSTRUKSI saat terbuka dibuat lebih pendek; minimize via menarik pegangan "-" ke bawah (menggantikan ikon ✕).
+
+Work Log:
+- CSS (media mobile):
+  - #inspector max-height 50vh → 40vh (sheet lebih pendek sesuai permintaan).
+  - .sheet-bar (header ber-pegangan): + touch-action:none, user-select:none, cursor:grab/:active grabbing — pegangan jadi afordans tarik.
+  - .sheet-bar::before (garis "-") diperbesar 36x4 → 44x5 agar mudah dijangkau.
+  - .sheet-x (✕) display:none di mobile — minimize kini lewat gestur (listener lama dibiarkan, tak berdampak).
+- JS: modul drag-to-dismiss pada .sheet-bar (IIFE setelah closeSheet):
+  - pointerdown (guard mobileMode() + sheet open) → setPointerCapture; pointermove → sheet mengikuti jari 1:1 ke bawah saja (dy>=0), transition:none saat mengikuti.
+  - Lepas: dy>72px atau >25% tinggi sheet → closeSheet() (animasi CSS .26s melanjutkan dari posisi jari ke bawah layar; inline transform dibersihkan 300ms dengan guard masih tertutup); kurang dari ambang → transition dipulihkan, inline transform dikosongkan → memantul kembali terbuka.
+  - openSheet() kini membersihkan inline transform (cegah race buka-ulang <300ms).
+- Verifikasi agent-browser mobile 390x780:
+  - Tinggi sheet terbuka = 312px = tepat 40vh (dari ~390px); ✕ computed display:none.
+  - Tarik pegangan +60px → transform 60px; +150px → 150px (mengikuti jari 1:1); lepas → sheet tertutup, chip ‹ INSTRUKSI kembali, inline transform bersih (tinggal class off-screen 392px).
+  - Tarik pendek 30px → tetap terbuka, memantul ke Y=0 (top 392, tinggi 312).
+  - Isi panduan (416px) menggulung dalam sheet (overflow-y:auto #inspector, scrollTop 106 OK) dengan sheet-bar sticky menempel di puncak sheet.
+  - Tap tanpa geser pada bar = no-op; konten body tetap scrollable native (touch-action:none hanya di bar).
+  - Desktop 1280x800: sidebar normal, sheet-bar tetap display:none, chip tersembunyi, guard mobileMode() melindungi gestur; errors kosong; kanvas bersih (gates=0); dev.log bersih.
+- Artefak: screenshot upload/v-2n-shorter-sheet.png. Hanya static/index.html berubah (CSS media mobile + modul drag + komentar).
+
+Stage Summary:
+- Sheet INSTRUKSI mobile kini 40vh (lebih pendek) dan menutup ala bottom-sheet: tarik pegangan "-" ke bawah (>72px / >25% tinggi) untuk minimize, tarik pendek memantul kembali; ✕ disembunyikan di mobile; perilaku 2m (tidak menutup saat tap kanvas) & 2m2 (chip selalu sinkron) tetap utuh.

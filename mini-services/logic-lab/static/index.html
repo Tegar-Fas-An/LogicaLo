@@ -307,7 +307,7 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
   #palPrev{left:6px}
   #palNext{right:6px}
   #inspector{position:absolute;left:0;right:0;bottom:calc(76px + env(safe-area-inset-bottom,0px));top:auto;
-    width:auto;max-height:50vh;border-left:0;border-top:2px solid var(--ink);
+    width:auto;max-height:40vh;border-left:0;border-top:2px solid var(--ink);
     transform:translateY(calc(100% + 80px));
     transition:transform .26s cubic-bezier(.3,.9,.3,1);z-index:45;overflow-y:auto;
     box-shadow:0 -4px 14px rgba(30,37,27,.14);padding-top:env(safe-area-inset-top,0px)}
@@ -316,11 +316,14 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
   .i-head{display:none}
   #insExpand{top:auto;right:10px;bottom:calc(8px + env(safe-area-inset-bottom,0px))}
   .sheet-bar{display:flex;align-items:center;gap:10px;position:relative;
-    padding:16px 14px 10px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel);z-index:2}
+    padding:16px 14px 10px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel);z-index:2;
+    touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
+  .sheet-bar:active{cursor:grabbing}
   .sheet-bar::before{content:'';position:absolute;top:6px;left:50%;transform:translateX(-50%);
-    width:36px;height:4px;background:var(--line2);border-radius:2px}
+    width:44px;height:5px;background:var(--line2);border-radius:3px}
   .sheet-title{font-size:10px;letter-spacing:.22em}
-  .sheet-x{margin-left:auto;width:30px;height:30px;display:flex;align-items:center;justify-content:center;
+  /* mobile: minimize lewat gestur tarik pegangan ke bawah — tombol ✕ disembunyikan */
+  .sheet-x{display:none;margin-left:auto;width:30px;height:30px;align-items:center;justify-content:center;
     border:1.2px solid var(--ink)}
   .sheet-x:hover{background:var(--ink);color:var(--paper)}
   #statusbar{display:none}
@@ -1371,8 +1374,37 @@ function placeFromPalette(type,cx,cy){
 const insBody=document.getElementById('insBody');
 const insp=document.getElementById('inspector');
 const sheetTitle=document.getElementById('sheetTitle');
-function openSheet(){insp.classList.add('open');syncInsExpand();syncCtrlLift();}
+function openSheet(){insp.style.transform='';insp.classList.add('open');syncInsExpand();syncCtrlLift();}
 function closeSheet(){insp.classList.remove('open');syncInsExpand();syncCtrlLift();}
+/* mobile: tarik pegangan ("-") di sheet-bar ke bawah untuk mengecilkan sheet —
+   menggantikan tombol ✕ (disembunyikan di mobile sesuai permintaan).
+   Lepas di atas ambang → sheet turun & menutup; kurang dari itu → memantul kembali. */
+(function(){
+  const bar=insp.querySelector('.sheet-bar');
+  if(!bar)return;
+  let drag=null;
+  bar.addEventListener('pointerdown',e=>{
+    if(!mobileMode()||!insp.classList.contains('open'))return;
+    drag={id:e.pointerId,y0:e.clientY,dy:0};
+    try{bar.setPointerCapture(e.pointerId);}catch(_){/* abaikan */}
+  });
+  bar.addEventListener('pointermove',e=>{
+    if(!drag||e.pointerId!==drag.id)return;
+    drag.dy=Math.max(0,e.clientY-drag.y0); /* hanya ke bawah */
+    if(drag.dy>0){insp.style.transition='none';insp.style.transform=`translateY(${drag.dy}px)`;}
+  });
+  function endDrag(e){
+    if(!drag||e.pointerId!==drag.id)return;
+    const dy=drag.dy;drag=null;
+    insp.style.transition='';
+    if(dy>72||dy>insp.offsetHeight*0.25){
+      closeSheet(); /* animasi lanjut dari posisi jari ke bawah layar */
+      setTimeout(()=>{if(!insp.classList.contains('open'))insp.style.transform='';},300);
+    }else insp.style.transform=''; /* pantul kembali ke posisi terbuka */
+  }
+  bar.addEventListener('pointerup',endDrag);
+  bar.addEventListener('pointercancel',endDrag);
+})();
 function syncInsExpand(){
   const show=mobileMode()?(!insp.classList.contains('open')&&!insp.classList.contains('collapsed'))
                          :insp.classList.contains('collapsed');
@@ -1416,8 +1448,8 @@ function renderInspector(){
   if(!selected){
     insBody.innerHTML=GUIDE_HTML;
     /* mobile: sheet TIDAK menutup sendiri saat kanvas kosong ditekan (deselect) —
-       isi sheet cukup kembali ke panduan CARA PAKAI. Satu-satunya cara menutup
-       sheet adalah tombol minimize (✕ di sheet-bar / chip ‹ INSTRUKSI). */
+       isi sheet cukup kembali ke panduan CARA PAKAI. Menutup sheet: tarik
+       pegangan ("-") di sheet-bar ke bawah, atau chip ‹ INSTRUKSI. */
     return;
   }
   const t=selected.type;
