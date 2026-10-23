@@ -396,3 +396,17 @@ Work Log:
 
 Stage Summary:
 - Simbol PULSE di kanvas kini memakai kuning vivid yang PERSIS sama dengan saklar/kabel/lampu saat aktif (#EAB308), tanpa lagi nuansa oranye pucat; label frekuensinya netral abu kehijauan seperti label komponen lain. Perubahan murni CSS, engine tak tersentuh.
+
+---
+Task ID: 2u
+Agent: Z.ai Code (main)
+Task: User ragu — "perasaan gw doang apa emang beda ya? coba cek ulang?" — meminta verifikasi ulang kesamaan warna simbol PULSE vs saklar/kabel saat nyala.
+
+Work Log:
+- Audit menyeluruh static/index.html: TIDAK ada lagi --on-deep pada simbol kanvas PULSE (sisa --on-deep hanya teks UI: nilai dialog PROPERTIES, kolom out tabel kebenaran, nilai inspektur .lit — memang teks, bukan simbol); tidak ada opacity/filter pada bagian pulse.
+- Header HTTP: server mengirim Cache-Control: no-store → CSS lama tak mungkin di-cache; TAPI tab yang terbuka tidak auto-reload — bila user belum refresh sejak sebelum fix 2t, ia masih melihat render lama yang pucat.
+- Uji piksel (bukan sekadar computed style): rangkai SAKLAR (nyala) —KABEL— LAMPU + PULSE via drag pointer sintetis; screenshot upload/v-2u-pixel-test.png (DPR 1); sampling PIL: KNOB SAKLAR ON dominan (234,179,8)=#EAB308 (111 px), WAVE PULSE dominan (234,179,8) (180 px), KABEL ON dominan (234,179,8) (160 px) — KETIGANYA identik piksel; nilai lain hanya anti-aliasing tepi.
+- Kanvas dibersihkan 2 langkah → reload cek nodes=0 wires=0; errors kosong; browser ditutup.
+
+Stage Summary:
+- Terbukti di tingkat piksel: kuning simbol PULSE = kuning knob saklar = kuning kabel nyala, semuanya #EAB308 persis. Bila user masih melihat oranye pucat, penyebabnya hampir pasti tab lama yang belum di-refresh (render pra-2t); bila setelah refresh masih terasa "lebih pucat", itu efek optik garis tipis 2.2px vs bidang knob terisi — opsional bisa ditebalkan stroke gelombang atas persetujuan user.
