@@ -554,36 +554,77 @@ function flashSaved(){
   el.classList.add('lit');el.textContent='TERSIMPAN DI BROWSER ✓';
   setTimeout(()=>{el.classList.remove('lit');el.textContent='AUTO-SAVE BROWSER ✓';},1400);
 }
+/* sesi server HILANG (proses didaur ulang / cold start serverless / restart):
+   bangun sesi BARU lalu dorong graph milik browser ini ke mesin server.
+   Sumber kebenaran selalu di browser — server hanya kalkulator. */
+/* Perintah yang efeknya SUDAH diterapkan klien secara optimistik sebelum
+   dikirim — snapshot resync pasti membawanya, jadi JANGAN diulang setelah
+   resync (ulang = efek dobel). */
+const NO_RETRY={toggle:1,connect:1,disconnect:1,rewire:1,delete_node:1,invert:1,clear:1,set_freq:1,set_duty:1};
+let resyncP=null;
+function resync(){
+  if(resyncP)return resyncP;
+  resyncP=(async()=>{
+    const s=await post('/api/session',{});
+    if(s.circuitId)CID=s.circuitId;
+    if(s.meta)META=Object.assign(META,s.meta);
+    const g=JSON.parse(snapGraph());
+    if(g&&g.nodes&&g.nodes.length){
+      const r=await post('/api/command',{circuit:CID,cmd:'set_graph',args:{graph:g},vlag:0});
+      LAST_MORE=!!r.hasMore;
+      playTimeline(r.events||[],0,tlTimers.size>0||tickTimer!==null);
+      if(!r.hasMore)kickClock();
+    }
+  })().then(()=>{resyncP=null;},()=>{resyncP=null;});
+  return resyncP;
+}
 function send(cmd,args){
   const run=()=>{
-    const sentAt=performance.now(); /* acuan grid: t=0 jawaban = saat KIRIM */
-    const vlagUsed=(tlTimers.size>0||tickTimer!==null)
-      ?Math.max(0,Math.min(HORIZON,(batchEndReal-sentAt)/speedF))
-      :0;
-    return post('/api/command',{circuit:CID,cmd,args:args||{},
-      /* vlag: seberapa jauh visual tertinggal di belakang jam server (ms
-         virtual) — server mengeksekusi perintah di titik yang SEDANG dilihat
-         pengguna, bukan di ujung jendela tick, sehingga denyut PULSE tidak
-         melompat tiap ada perintah lain (bug tekan-saklar-lain) */
-      vlag:vlagUsed}).then(res=>{
-    if(res.circuitId)CID=res.circuitId;
-    if(res.horizon)HORIZON=res.horizon;
-    LAST_MORE=!!res.hasMore;
-    /* JANGKARKAN batch jawaban ke grid lama: t=0 jawaban (titik eksekusi
-       perintah) wajib jatuh tepat di SAAT PERINTAH DIKIRIM pada grid yang
-       sedang diputar. Dulu pad=0 menjangkarkannya ke saat respons DATANG —
-       seluruh event mundur sejauh RTT jaringan (fetch+proxy+SQLite) tiap
-       ada perintah: denyut PULSE tersendat singkat tiap saklar ditekan dan
-       grid bergeser permanen +RTT. Bila vlag=0 (tak ada pemutaran) batch
-       memang mulai segar dari saat ini. */
-    const anchor=vlagUsed>0?(sentAt-performance.now()):0;
-    /* keep=true bila memang ada pemutaran berjalan: timer denyut tertunda
-       TETAP hidup dan batch jawaban menyambung mulus ke grid yang sama */
-    playTimeline(res.events||[],anchor,tlTimers.size>0||tickTimer!==null);
-    if(res.saved)flashSaved();
-    markDirty(); /* autosave browser: keadaan terbaru ditulis ke localStorage */
-    return res;
-  }).catch(err=>{toast('Server: '+err.message);});
+    let sentAt=0,vlagUsed=0;
+    const exec=()=>{
+      sentAt=performance.now(); /* acuan grid: t=0 jawaban = saat KIRIM */
+      vlagUsed=(tlTimers.size>0||tickTimer!==null)
+        ?Math.max(0,Math.min(HORIZON,(batchEndReal-sentAt)/speedF))
+        :0;
+      return post('/api/command',{circuit:CID,cmd,args:args||{},
+        /* vlag: seberapa jauh visual tertinggal di belakang jam server (ms
+           virtual) — server mengeksekusi perintah di titik yang SEDANG dilihat
+           pengguna, bukan di ujung jendela tick, sehingga denyut PULSE tidak
+           melompat tiap ada perintah lain (bug tekan-saklar-lain) */
+        vlag:vlagUsed}).then(res=>{
+      if(res.circuitId)CID=res.circuitId;
+      return res;
+      });
+    };
+    const handle=(res,retried)=>{
+      if(res.lost){
+        /* Perintah OPTIMISTIK (toggle/connect/hapus/dll.) SUDAH tercermin di
+           snapshot yang baru saja di-dorong resync — mengulangnya berarti
+           menerapkan dua kali (saklar balik arah lagi). Cukup resync saja.
+           Perintah berbasis respons server (add_node, load_preset) memang
+           butuh diulang karena efeknya belum ada di snapshot. */
+        if(retried||NO_RETRY[cmd])return resync().then(()=>res);
+        return resync().then(exec).then(r2=>handle(r2,true));
+      }
+      if(res.horizon)HORIZON=res.horizon;
+      LAST_MORE=!!res.hasMore;
+      /* JANGKARKAN batch jawaban ke grid lama: t=0 jawaban (titik eksekusi
+         perintah) wajib jatuh tepat di SAAT PERINTAH DIKIRIM pada grid yang
+         sedang diputar. Dulu pad=0 menjangkarkannya ke saat respons DATANG —
+         seluruh event mundur sejauh RTT jaringan (fetch+proxy+SQLite) tiap
+         ada perintah: denyut PULSE tersendat singkat tiap saklar ditekan dan
+         grid bergeser permanen +RTT. Bila vlag=0 (tak ada pemutaran) batch
+         memang mulai segar dari saat ini. */
+      const anchor=vlagUsed>0?(sentAt-performance.now()):0;
+      /* keep=true bila memang ada pemutaran berjalan: timer denyut tertunda
+         TETAP hidup dan batch jawaban menyambung mulus ke grid yang sama */
+      playTimeline(res.events||[],anchor,tlTimers.size>0||tickTimer!==null);
+      if(res.saved)flashSaved();
+      markDirty(); /* autosave browser: keadaan terbaru ditulis ke localStorage */
+      return res;
+    };
+    const p=(CID?Promise.resolve():resync().catch(()=>{})).then(exec);
+    return p.then(r=>handle(r,false)).catch(err=>{toast('Server: '+err.message);});
   };
   q=q.then(run,run);
   return q;
@@ -651,6 +692,8 @@ function playTimeline(events,pad,keep){
            berlipat → jam virtual melaju berlipat → kedipan jauh lebih
            cepat). */
         if(ep!==tlEpoch)return;
+        if(res.lost){resync().catch(()=>{});return;} /* sesi hilang: bangun
+          ulang; rantai tick dilanjutkan otomatis oleh set_graph/kickClock */
         if(res.horizon)HORIZON=res.horizon;
         LAST_MORE=!!res.hasMore;
         /* Sambung batch berikutnya TANPA membatalkan sisa timer batch ini
@@ -1885,6 +1928,7 @@ requestAnimationFrame(updatePalScrollUI);
 function kickClock(){
   if([...gates.values()].some(n=>n.type==='PULSE')){
     post('/api/tick',{circuit:CID}).then(res=>{
+      if(res.lost){resync().catch(()=>{});return;}
       if(res.horizon)HORIZON=res.horizon;
       LAST_MORE=!!res.hasMore;
       playTimeline(res.events||[]);
@@ -1920,6 +1964,8 @@ function localGraph(){
     if(hasG)setTimeout(()=>toast('Rangkaian dipulihkan dari browser perangkat ini.'),900);
   }catch(err){
     toast('Tidak dapat menghubungi server simulasi — '+err.message);
+    resync().catch(()=>{}); /* coba bangun sesi sekali lagi di belakang; tanpa
+      itu tab tanpa sesi akan beku sampai interaksi berikutnya */
   }
   setTimeout(()=>toast('Selamat datang di LogicaLo — mesin simulasi berjalan di server; rangkaian tersimpan otomatis di perangkat ini; kirim sinyal 1 dan lihat pulsa merambat.'),400);
 })();

@@ -660,7 +660,14 @@ export class Circuit {
       this.clock = 0;
       this.t0 = 0;
       this.dirty = true;
-      return { events: [] };
+      // Sebarkan keluaran TERKINI ke kabel & pin tujuan: snapshot klien bisa
+      // memuat nilai kabel/lampu TERTAHAN dari sisa propagasi perintah
+      // terakhir (mis. saklar dibalik tepat saat sesi hilang) — tanpa ini
+      // visual turunan menggantung sampai perubahan masukan berikutnya.
+      // Pada snapshot konsisten: nol event sama sekali (no-op murni).
+      const ev: SimEvent[] = [];
+      for (const n of this.nodes.values()) this._sendOutput(n, ev);
+      return { events: ev };
     }
 
     throw new ApiError(`Perintah tidak dikenal: ${cmd}`);
@@ -741,6 +748,19 @@ export class Circuit {
           // konsisten dengan keadaan tunak keluaran
           node.out = tgt;
         }
+      } else if (t === 'SWITCH') {
+        // turunkan dari `on` — snapshot tengah-propagasi bisa membawa out basi
+        node.out = node.on ? 1 : 0;
+      } else if (t === 'LAMP') {
+        node.out = node.inVals[0] ? 1 : 0;
+      } else if (t in LOGIC) {
+        // HITUNG ULANG keluaran gerbang dari masukan snapshot: snapshot yang
+        // diambil di tengah propagasi (pin sudah diterapkan, event `out` masih
+        // menggantung di timer klien) bisa membawa out yang TIDAK konsisten
+        // dengan inVals — membiarkannya berarti nilai salah menggantung
+        // selamanya pada rangkaian tanpa osilator. Untuk snapshot konsisten,
+        // hitungan ini = nilai snapshot (no-op murni).
+        node.out = LOGIC[t](node.inVals);
       }
       c.nodes.set(nid, node);
       const m = /^n(\d+)$/.exec(nid);

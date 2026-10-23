@@ -115,8 +115,15 @@ export async function processCommand(
   vlag: unknown,
 ): Promise<Record<string, unknown>> {
   const cid = String(cidRaw || '');
-  let c = cid ? await loadCircuit(cid) : null;
-  if (!c) c = createCircuit();
+  const found = cid ? await loadCircuit(cid) : null;
+  if (cid && !found) {
+    // Sesi tidak dikenal (proses server didaur ulang / cold start serverless /
+    // restart dev): JANGAN jalankan perintah di rangkaian kosong — itu membuat
+    // UI beku ("logika hancur"). Kirim tanda `lost` → klien membangun ulang
+    // sesi dari snapshot browser-nya sendiri lalu mengulang perintahnya.
+    return { ok: true, lost: true, events: [], hasMore: false, horizon: HORIZON_MS };
+  }
+  const c = found ?? createCircuit();
   const args =
     argsRaw && typeof argsRaw === 'object' && !Array.isArray(argsRaw)
       ? (argsRaw as Record<string, unknown>)
@@ -137,6 +144,11 @@ export async function processCommand(
 export async function processTick(cidRaw: unknown): Promise<Record<string, unknown>> {
   const cid = String(cidRaw || '');
   const c = cid ? await loadCircuit(cid) : null;
+  if (cid && !c) {
+    // Sesi hilang: tandai `lost` (klien akan resync; ok:true agar rantai
+    // tick klien tidak mati karena lemparan jaringan palsu).
+    return { ok: true, lost: true, events: [], hasMore: false, horizon: HORIZON_MS };
+  }
   if (!c) return { ok: true, events: [], hasMore: false, horizon: HORIZON_MS };
   const [ev, more] = c.tick();
   return { ok: true, events: ev, hasMore: more, horizon: HORIZON_MS };

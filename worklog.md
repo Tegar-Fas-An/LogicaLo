@@ -548,3 +548,29 @@ Work Log:
 
 Stage Summary:
 - LogicaLo kini TANPA jejak restore server: buka pertama di perangkat mana pun = kanvas kosong; satu-satunya pemulihan adalah localStorage perangkat itu sendiri. Server stateless penuh (session selalu baru, CID tak pernah persisten, /api/graph dihapus). Kerjaan user tidak mungkin terlihat pengunjung lain — memenuhi keluhan "keliatan banget gw habis coba-coba ntar kalau dibuka orang". Perangkat yang SUDAH mewarisi rangkaian uji sebelum perubahan tetap menyimpan salinannya di browser masing-masing (per perangkat) → bersihkan manual lewat BERSIHKAN bila perlu. Tinggal publish ulang.
+
+---
+Task ID: 6
+Agent: Z.ai Code (main)
+Task: Laporan user — "semua logika objectnya hancur... nilainya harusnya 0 jadi tertahan 1 saat nekan saklar. cek ulang ada yang ga beres lagi engga, cek sampai ke akar termasuk output, kabel, input, dan logika." (screenshot: PULSE+NOR+SAKLAR+2 LAMPU, NOR out nyala padahal saklar=1).
+
+Work Log:
+- Diagnosa berlapis:
+  1) Audit mesin via API (set_graph+toggle+tick): logika gerbang BENAR — dugaan awal (engine rusak) gugur; test pertama sempat menuduh propagasi mati ternyata karena test-script sendiri salah format kabel (toPin:"in0" string — harus numerik).
+  2) Reproduksi browser: rangkaian persis screenshot di-seed ke localStorage → restore → toggle → logika hidup semua (NOR terkoreksi, lampu kedip 10x/2.5dtk). Klien+engine sehat pada alur normal.
+  3) AKAR MASALAH: SESI SERVER HILANG sementara tab terbuka (restart dev server saat deploy tadi; di serverless = cold start/recycle instance). Tab memegang CID lama; prosCommand lama: cid tak dikenal → diam-diam createCircuit KOSONG → toggle "Node tidak ditemukan", tidak ada propagasi → UI beku pada nilai snapshot = "logika hancur". Diperparah: toggleSwitch optimistik (flip visual sebelum server jawab) → UI menampilkan keadaan yang tak pernah terjadi; sesi mati + fetch gagal → flip tetap terjadi.
+- FIX 3 LAPIS:
+  1) hub.ts: cid disediakan tapi tak dikenal (memori+DB) → JANGAN buat rangkaian kosong; kembalikan {ok:true,lost:true} di processCommand & processTick (ok:true agar rantai tick klien tak mati).
+  2) lab.html: resync() — POST /api/session baru → dorong snapGraph() via set_graph; send() menangani lost: perintah BERBASIS RESPONS server (add_node, load_preset) diulang SEKALI setelah resync; perintah OPTIMISTIK (toggle/connect/disconnect/rewire/delete_node/invert/clear/set_freq/set_duty — set NO_RETRY) TIDAK diulang karena snapshot resync sudah membawa efeknya (ulang = efek dobel, terbukti di test awal: saklar balik arah dua kali). Handler tick & kickClock: lost → resync; startup catch → resync latar.
+  3) engine.ts: (a) set_graph kini MENYEBARKAN keluaran terkini semua node via _sendOutput (koreksi kabel/pin menggantung; no-op murni pada snapshot konsisten); (b) fromGraph MENGHITUNG ULANG out: SWITCH dari on, LAMP dari inVals, gerbang logika dari LOGIC[type](inVals) — snapshot tengah-propagasi (pin sudah teraplikasi, event out masih menggantung di timer klien) tak lagi membekukan nilai salah selamanya pada rangkaian tanpa osilator.
+- Verifikasi:
+  - Trace instrumentasi (toggleSwitch+snapGraph dipatch): flip terekam → snapshot resync membawa sw.on=true → TANPA retry → model+DOM konsisten; lampu NOR steady OFF (benar utk saklar=1) sementara lampu pulsa tetap kedip 10x/2.5dtk (2Hz utuh).
+  - add_node lewat jalur lost: [add_node LOST] → [session] → [set_graph] → [add_node ulang] → node tercipta sekali (7 node).
+  - Tick-lost: rantai tick menyembuhkan sendiri (pulse lanjut berdenyut).
+  - AUDIT TABEL KEBENARAN PENUH via API (16 kombinasi A/B × AND OR NAND NOR XOR XNOR + NOT + kabel langsung): SEMUA BENAR — termasuk combo 00 yang nilai NAND/NOR/XNOR=1-nya terkirim lewat broadcast set_graph dari snapshot buatan yang basi.
+  - Reload normal → toggle → kedip anti-fase sempurna; console errors kosong; lint bersih; node --check OK.
+  - Jebakan proses: (1) agent-browser HMR reload menghapus instrumentation saat restart server → ganti teknik "CID palsu via eval" agar lost-path bisa dites tanpa restart; (2) test tabel kebenaran pertama menuduh engine salah — ternyata kolektor event test kurang (event propagasi ada di respons toggle & broadcast set_graph, id lampu lowercase) — test diperbaiki, engine benar.
+- Artefak: /tmp/truth3.py (audit), upload tidak berubah. File berubah: src/lib/lab/hub.ts, src/lib/lab/engine.ts, public/lab.html.
+
+Stage Summary:
+- Penyebab "logika hancur" = sesi server hilang di belakang tab yang tetap terbuka (bukan logika gerbang — terbukti benar 100%). Kini tab SELF-HEALING: sesi hilang terdeteksi via tanda `lost`, klien membangun ulang dari snapshot browser-nya sendiri (sesuai arsitektur simpan-per-perangkat), perintah server-driven diulang sekali, perintah optimistik tidak (anti efek dobel), dan pemulihan graph menghitung ulang + menyebarkan nilai sehingga tak ada lagi nilai tertahan dari propagasi yang terputus. Tab lama user (kode pra-fix) tetap perlu refresh sekali. Tinggal publish ulang.
