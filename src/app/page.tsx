@@ -5,8 +5,9 @@ import type { Metadata } from 'next';
  *
  * Simulator gerbang logika kini berjalan penuh di dalam aplikasi Next.js
  * ini (bukan lagi mini-service Python): mesin simulasi event-driven di
- * src/lib/lab/engine.ts (port TypeScript dari engine.py), sesi + autosave
- * Prisma via API routes /api/session, /api/command, /api/tick.
+ * src/lib/lab/engine.ts (port TypeScript dari engine.py) via API routes
+ * /api/session, /api/command, /api/tick; simpanan rangkaian ada di
+ * browser masing-masing pengunjung (localStorage per perangkat).
  *
  * Route "/" menyajikan aplikasi lab (public/lab.html) dalam iframe
  * fullscreen — satu-satunya route yang terlihat pengguna, sekaligus
@@ -15,7 +16,7 @@ import type { Metadata } from 'next';
 export const metadata: Metadata = {
   title: 'LogicaLo — Simulator Gerbang Logika',
   description:
-    'Simulator gerbang logika fullstack: rangkai saklar, gerbang, dan pembangkit pulsa — mesin simulasi berjalan di server dengan autosave.',
+    'Simulator gerbang logika: rangkai saklar, gerbang, dan pembangkit pulsa — mesin simulasi berjalan di server, rangkaian tersimpan otomatis di perangkatmu.',
 };
 
 export default function Home() {

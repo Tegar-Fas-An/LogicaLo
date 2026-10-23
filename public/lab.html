@@ -458,8 +458,8 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
 
 <footer id="statusbar">
   <div class="sb-item" id="statCounts">GERBANG 00 · KABEL 00</div>
-  <div class="sb-item sb-hint">MESIN SIMULASI: SERVER · AUTOSAVE DB · PIN → PIN = SAMBUNG · KLIK KANAN / TEKAN LAMA KOMPONEN = MENU · KLIK KABEL = PUTUS · SERET KOSONG = GESER · SCROLL / CUBIT = ZOOM · PANEL KOMPONEN BISA DIGULIR</div>
-  <div class="sb-item" id="statSrv">SERVER · DB ✓</div>
+  <div class="sb-item sb-hint">MESIN SIMULASI: SERVER · AUTOSAVE BROWSER (PER PERANGKAT) · PIN → PIN = SAMBUNG · KLIK KANAN / TEKAN LAMA KOMPONEN = MENU · KLIK KABEL = PUTUS · SERET KOSONG = GESER · SCROLL / CUBIT = ZOOM · PANEL KOMPONEN BISA DIGULIR</div>
+  <div class="sb-item" id="statSrv">AUTO-SAVE BROWSER ✓</div>
   <div class="sb-item sb-right"><span id="statDelay">DELAY ~85MS</span><span class="live-dot"></span><span>SIM AKTIF</span></div>
 </footer>
 
@@ -548,8 +548,8 @@ function cancelTickChain(){ /* batalkan rantai tick SAJA — timer denyut yang
 }
 function flashSaved(){
   const el=document.getElementById('statSrv');if(!el)return;
-  el.classList.add('lit');el.textContent='SERVER · TERSIMPAN ✓';
-  setTimeout(()=>{el.classList.remove('lit');el.textContent='SERVER · DB ✓';},1400);
+  el.classList.add('lit');el.textContent='TERSIMPAN DI BROWSER ✓';
+  setTimeout(()=>{el.classList.remove('lit');el.textContent='AUTO-SAVE BROWSER ✓';},1400);
 }
 function send(cmd,args){
   const run=()=>{
@@ -578,6 +578,7 @@ function send(cmd,args){
        TETAP hidup dan batch jawaban menyambung mulus ke grid yang sama */
     playTimeline(res.events||[],anchor,tlTimers.size>0||tickTimer!==null);
     if(res.saved)flashSaved();
+    markDirty(); /* autosave browser: keadaan terbaru ditulis ke localStorage */
     return res;
   }).catch(err=>{toast('Server: '+err.message);});
   };
@@ -586,7 +587,28 @@ function send(cmd,args){
 }
 function moveSync(n){ /* posisi tidak memengaruhi logika — kirim di luar antrian */
   post('/api/command',{circuit:CID,cmd:'move_node',args:{node:n.id,x:n.x,y:n.y}}).catch(()=>{});
+  markDirty();
 }
+/* ---------- autosave browser (per perangkat, localStorage) ----------
+   Sumber kebenaran rangkaian kini ada di BROWSER masing-masing pengunjung:
+   tiap perintah/mutasi menandai "kotor", lalu snapshot graph (snapGraph)
+   ditulis ke localStorage maksimal 1× per 1,2 dtk (dan saat tab ditutup/
+   disembunyikan). Server tetap menjalankan mesin simulasi tapi tidak
+   menyimpan apa pun — aman untuk hosting serverless, dan kerjaan satu
+   orang tidak mungkin menimpa kerjaan orang lain. */
+const GRAPH_KEY='logiclab_graph_v1';
+const IMP_KEY='logiclab_import_v1';
+let saveDirty=false,saveLast='';
+function markDirty(){saveDirty=true;}
+function saveNow(){
+  if(!saveDirty)return;saveDirty=false;
+  const s=snapGraph();
+  if(s===saveLast)return; /* tidak berubah — jangan tulis ulang */
+  try{localStorage.setItem(GRAPH_KEY,s);saveLast=s;}catch(_){/* kuota penuh dsb.: abaikan */}
+}
+setInterval(saveNow,1200);
+window.addEventListener('pagehide',saveNow);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)saveNow();});
 function clearTimeline(){
   tlTimers.forEach(clearTimeout);tlTimers.clear();
   if(tickTimer){clearTimeout(tickTimer);tickTimer=null;}
@@ -638,6 +660,8 @@ function playTimeline(events,pad,keep){
   }
 }
 function applyServerEvent(ev){
+  markDirty(); /* keadaan DOM berubah SETELAH perintah tersimpan — tandai
+    lagi agar snapshot berikutnya mengabadikan hasil event ini juga */
   const n=gates.get(ev.node);
   switch(ev.kind){
     case 'pin':{
@@ -782,7 +806,7 @@ el('line',{class:'hint-line',x1:-26,y1:-34,x2:26,y2:-34},hintG);
 const ht1=el('text',{class:'hint-t1',y:-8},hintG); ht1.textContent='SERET KOMPONEN KE KANVAS';
 const ht2=el('text',{class:'hint-t2',y:14},hintG); ht2.textContent='sambungkan pin ○ — klik saklar — lihat pulsa merambat';
 const mark=el('text',{class:'wm-mark','text-anchor':'end'},svg);
-mark.textContent='LogicaLo · MESIN SERVER · v2.1';
+mark.textContent='LogicaLo · MESIN SERVER · SIMPAN OTOMATIS PER PERANGKAT · v2.2';
 function layoutChrome(){
   hintG.setAttribute('transform',`translate(${svg.clientWidth/2} ${svg.clientHeight*0.46})`);
   mark.setAttribute('x',svg.clientWidth-14);
@@ -1395,7 +1419,7 @@ function rebuildAll(g,fit){
    Setiap mutasi (taruh, hapus, sambung, putus, rewire, invert,
    pindah, preset, bersihkan) disimpan sebagai cuplikan graph;
    undo/redo mengirim set_graph ke server agar mesin simulasi
-   dan autosave SQLite tetap konsisten. Toggle saklar sengaja
+   tetap konsisten (autosave browser mengikuti). Toggle saklar sengaja
    tidak masuk riwayat (itu aksi "menjalankan", bukan merangkai). */
 const zoomCtrlEl=document.getElementById('zoomCtrl');
 const hist={stack:[],idx:-1,max:80,restoring:false};
@@ -1416,6 +1440,7 @@ function histCommit(){
   if(hist.stack.length>hist.max)hist.stack.shift();
   hist.idx=hist.stack.length-1;
   updateUndoUI();
+  markDirty();
 }
 function histApply(s){
   const g=JSON.parse(s);
@@ -1864,21 +1889,58 @@ function kickClock(){
     }).catch(()=>{});
   }
 }
-/* sesi: pulihkan rangkaian terakhir dari server (SQLite) */
+/* sesi: mesin simulasi berjalan di server, tapi SIMPANAN rangkaian ada di
+   browser masing-masing perangkat (localStorage). Perangkat yang belum
+   punya simpanan mewarisi rangkaian terakhir dari server SEKALI saja,
+   setelah itu tiap browser berdiri sendiri — kerjaan satu orang tidak
+   mungkin menimpa kerjaan orang lain. */
+function localGraph(){
+  try{
+    const raw=localStorage.getItem(GRAPH_KEY);
+    if(raw==null)return null; /* perangkat ini belum pernah menyimpan */
+    const g=JSON.parse(raw);
+    return (g&&g.nodes)?g:null; /* graph kosong sah — artinya sengaja dibersihkan */
+  }catch(_){return null;}
+}
+async function importLatest(){ /* warisan versi lama: contoh rangkaian terakhir di server */
+  try{
+    try{localStorage.setItem(IMP_KEY,'1');}catch(_){/* abaikan */}
+    const r=await fetch(API('/api/saves'),{cache:'no-store'});if(!r.ok)return null;
+    const j=await r.json();const list=j&&j.saves;if(!list||!list.length)return null;
+    const r2=await fetch(API('/api/graph')+'?circuit='+encodeURIComponent(list[0].id),{cache:'no-store'});
+    if(!r2.ok)return null;
+    const j2=await r2.json();const g=j2&&j2.graph;
+    if(g&&g.nodes&&g.nodes.length){
+      try{localStorage.setItem(GRAPH_KEY,JSON.stringify(g));}catch(_){/* abaikan */}
+      return g;
+    }
+  }catch(_){/* server tanpa simpanan: mulai kosong */}
+  return null;
+}
 (async()=>{
   try{
     const s=await post('/api/session',{circuit:localStorage.getItem(CID_KEY)||null});
     CID=s.circuitId;
     try{localStorage.setItem(CID_KEY,CID);}catch(_){/* abaikan */}
     if(s.meta)META=Object.assign(META,s.meta);
-    const hasG=s.graph&&s.graph.nodes&&s.graph.nodes.length;
-    rebuildAll(s.graph||{nodes:[],wires:[]},!!hasG);
-    if(hasG)kickClock();
-    if(hasG)setTimeout(()=>toast('Rangkaian terakhir dipulihkan dari server.'),900);
+    const srvG=(s.graph&&s.graph.nodes&&s.graph.nodes.length)?s.graph:null;
+    let g=localGraph();
+    if(!g){ /* perangkat belum punya simpanan: warisi dari server */
+      g=srvG||await importLatest();
+      if(g){try{localStorage.setItem(GRAPH_KEY,JSON.stringify(g));}catch(_){/* abaikan */}}
+    }
+    const hasG=!!(g&&g.nodes&&g.nodes.length);
+    rebuildAll(g||{nodes:[],wires:[]},hasG);
+    if(hasG||srvG){
+      send('set_graph',{graph:g||{nodes:[],wires:[]}}).then((r2)=>{
+        if(hasG&&!r2.hasMore)kickClock();
+      }).catch(()=>{if(hasG)kickClock();});
+    }
+    if(hasG)setTimeout(()=>toast('Rangkaian dipulihkan dari browser perangkat ini.'),900);
   }catch(err){
     toast('Tidak dapat menghubungi server simulasi — '+err.message);
   }
-  setTimeout(()=>toast('Selamat datang di LogicaLo — mesin simulasi berjalan di server; kirim sinyal 1 dan lihat pulsa merambat.'),400);
+  setTimeout(()=>toast('Selamat datang di LogicaLo — mesin simulasi berjalan di server; rangkaian tersimpan otomatis di perangkat ini; kirim sinyal 1 dan lihat pulsa merambat.'),400);
 })();
 </script>
 </body>

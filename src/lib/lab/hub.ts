@@ -3,9 +3,11 @@
 
    - Registry Circuit di memori (LRU 80) — dipindah ke globalThis agar
      selamat dari hot-reload modul di dev server.
-   - Persistensi autosave via Prisma (SQLite) — BEST-EFFORT: kegagalan
-     DB (mis. sistem berkas read-only pada hosting serverless) tidak
-     boleh merusak pengalaman; simulasi tetap hidup di memori.
+   - Simpanan rangkaian kini berada di BROWSER (localStorage per
+     perangkat, dikelola public/lab.html). Server stateless: Prisma
+     tidak lagi ditulis; DB hanya dibaca untuk warisan versi lama
+     (pulihkan lewat id lama, daftar simpanan, impor contoh) — aman
+     untuk hosting serverless dengan berkas read-only.
    - Semua mutasi engine sinkron (tanpa await di tengah) → atomik per
      request di Node; `inflight` mendedup pemuatan DB bersamaan.
    ============================================================ */
@@ -31,17 +33,7 @@ const S: HubState = g.__logicaLabHub ?? (g.__logicaLabHub = {
 export const META = componentsMeta();
 export const PRESET_LIST = presetList();
 
-/* ---------------- persistensi (Prisma, best-effort) ---------------- */
-
-async function storeSave(cid: string, name: string, graphObj: unknown): Promise<void> {
-  const payload = JSON.stringify(graphObj);
-  const nm = name || 'Rangkaian';
-  await db.labCircuit.upsert({
-    where: { id: cid },
-    create: { id: cid, name: nm, graph: payload },
-    update: { name: nm, graph: payload },
-  });
-}
+/* ------- bacaan warisan (Prisma, read-only) — penulisan tak ada lagi ------- */
 
 async function storeLoad(cid: string): Promise<{ name: string; graph: unknown } | null> {
   const row = await db.labCircuit.findUnique({ where: { id: cid } });
@@ -65,13 +57,14 @@ async function storeDelete(cid: string): Promise<void> {
   await db.labCircuit.deleteMany({ where: { id: cid } });
 }
 
-/** id rangkaian yang paling akhir diperbarui (null bila kosong/gagal). */
-async function storeLatestId(): Promise<string | null> {
+/** Graph tersimpan versi lama — untuk impor sekali ke perangkat baru. */
+export async function getCircuitGraph(
+  cid: string,
+): Promise<{ name: string; graph: unknown } | null> {
   try {
-    const row = await db.labCircuit.findFirst({ orderBy: { updated: 'desc' }, select: { id: true } });
-    return row ? row.id : null;
+    return await storeLoad(cid);
   } catch (e) {
-    console.error('[logic-lab] storeLatestId gagal:', e);
+    console.error('[logic-lab] baca graph warisan gagal:', e);
     return null;
   }
 }
@@ -85,16 +78,10 @@ function touch(cid: string): void {
     S.circuits.set(cid, c);
   }
   while (S.circuits.size > MAX_INMEMORY) {
+    // eviksi: buang saja — sumber kebenaran ada di browser masing-masing
     const old = S.circuits.keys().next().value as string | undefined;
     if (old === undefined) break;
-    const oc = S.circuits.get(old);
     S.circuits.delete(old);
-    if (oc && oc.dirty) {
-      // eviksi: simpan dulu (fire-and-forget, best-effort)
-      storeSave(oc.id, oc.name, oc.graph()).catch((e) =>
-        console.error('[logic-lab] simpan saat eviksi gagal:', e),
-      );
-    }
   }
 }
 
@@ -127,9 +114,6 @@ function createCircuit(): Circuit {
   const c = new Circuit(cid);
   S.circuits.set(cid, c);
   touch(cid);
-  storeSave(cid, c.name, c.graph()).catch((e) =>
-    console.error('[logic-lab] simpan awal gagal:', e),
-  );
   return c;
 }
 
@@ -150,17 +134,10 @@ export async function processCommand(
       : {};
   const res = c.runCommand(String(cmdRaw || ''), args, vlag);
   if (c.dirty) {
-    try {
-      const snapshot = c.graph();
-      await storeSave(c.id, c.name, snapshot);
-      c.dirty = false;
-      res.saved = true;
-    } catch (e) {
-      // autosave gagal (mis. FS read-only di serverless) — simulasi tetap
-      // hidup di memori; dirty dibiarkan agar percobaan ulang di perintah
-      // berikutnya.
-      console.error('[logic-lab] autosave gagal:', e);
-    }
+    // Tidak menulis DB apa pun: klien menyimpan graph ke localStorage-nya
+    // sendiri begitu melihat tanda `saved` (autosave per perangkat).
+    c.dirty = false;
+    res.saved = true;
   }
   res.ok = true;
   res.horizon = HORIZON_MS;
@@ -177,16 +154,12 @@ export async function processTick(cidRaw: unknown): Promise<Record<string, unkno
 }
 
 /** POST /api/session — buat/pulihkan sesi (+ metadata komponen).
- *  Perilaku baru vs Python: `circuit` kosong pada perangkat baru akan
- *  memulihkan rangkaian yang TERAKHIR dipakai (bukan selalu kosong baru)
- *  sehingga pengguna lanjut kerja dari perangkat mana pun. */
+ *  `circuit` kosong selalu memulai rangkaian BARU (server stateless);
+ *  pemulihan pekerjaan menjadi tugas browser (localStorage per perangkat).
+ *  id lama yang masih dikenal DB tetap dipulihkan demi kompatibilitas. */
 export async function handleSession(cidRaw: unknown): Promise<Record<string, unknown>> {
   const cid = String(cidRaw || '');
   let c = cid ? await loadCircuit(cid) : null;
-  if (!c && !cid) {
-    const latest = await storeLatestId();
-    if (latest) c = await loadCircuit(latest);
-  }
   if (!c) c = createCircuit();
   return {
     ok: true,
