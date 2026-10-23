@@ -368,3 +368,17 @@ Work Log:
 Stage Summary:
 - PULSE kini punya DUTY CYCLE penuh di engine (fase tinggi/rendah asimetris, keadaan tunak 0/100%, ikut undo/redo/SQLite) dan seluruh pengaturan terkonsolidasi di satu tempat: menu klik kanan / tekan lama → PROPERTIES → dialog dua slider horizontal (frekuensi langkah 0,25 Hz, duty cycle langkah 1%, berlaku langsung). INVERT tak lagi muncul di menu PULSE; panel INSTRUKSI cukup menampilkan besaran FREKUENSI, DUTY CYCLE, dan KELUARAN.
 - Timing terverifikasi presisi di ketiga jalur (uji engine, desktop, mobile): 0,5 Hz duty 25% = 500/1500 ms; 2,5 Hz duty 30% = 120/280 ms — pemutar timeline klien tetap 1:1 dengan jam virtual server.
+
+---
+Task ID: 2s
+Agent: Z.ai Code (main)
+Task: Permintaan pengguna — logo PULSE di panel komponen (selector/palette) masih mengandung warna oranye; buang warna oranye itu. Hanya logo selector, BUKAN simbol PULSE saat bekerja di kanvas.
+
+Work Log:
+- Akar warna: ikon mini palet PULSE (miniSymbol('PULSE'), line ~1420) memakai path gelombang class .mw, dan CSS .mw ber-stroke var(--on-deep)=#A16207 (amber/oranye). .mw HANYA dipakai di ikon palet + ghost seret palet (makeGhost) — keduanya visual sisi selector.
+- Edit satu baris di static/index.html: .mw stroke var(--on-deep) → var(--ink2)=#6F7B66 (abu kehijauan netral, senada label "Hz" dan ikon komponen lain yang semuanya netral: .mbody ink, .mk paper/ink, LAMPU #A8A18C).
+- Simbol PULSE saat bekerja di kanvas (.pu-wave/.pu-freq, tetap var(--on-deep) kekuningan) TIDAK diubah — sesuai permintaan user.
+- Verifikasi agent-browser (1280×800, http://localhost:81/lab?XTransformPort=3001): computed stroke path .mw di item palet PULSE = rgb(111,123,102) (=--ink2, tanpa oranye); rule CSSOM .pu-wave masih var(--on-deep) (simbol kerja tak tersentuh); screenshot upload/v-2s-palette.png — gelombang ikon PULSE kini netral; errors kosong; browser ditutup. Edit statis live tanpa restart server.
+
+Stage Summary:
+- Ikon PULSE di panel komponen (dan ghost seretnya) kini sepenuhnya netral — tidak ada lagi oranye; simbol PULSE di kanvas tetap kekuningan saat bekerja. Satu perubahan CSS (.mw), nol dampak ke engine/simulasi.
