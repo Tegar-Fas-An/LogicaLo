@@ -21,6 +21,14 @@ model User {
   updatedAt DateTime @updatedAt
 }
 
+/// LogicaLo — autosave rangkaian (migrasi dari mini-services/logic-lab SQLite).
+model LabCircuit {
+  id      String   @id
+  name    String   @default("Rangkaian")
+  graph   String   @default("{}")
+  updated DateTime @default(now()) @updatedAt
+}
+
 model Post {
   id        String   @id @default(cuid())
   title     String

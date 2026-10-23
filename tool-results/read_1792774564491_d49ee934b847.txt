@@ -1,0 +1,1375 @@
+     1→
+     2→'use strict';
+     3→/* =========================================================
+     4→   LogicaLo v2.0 — FULLSTACK PYTHON
+     5→   Konversi dari v1.3.2 (mesin simulasi di browser) menjadi
+     6→   arsitektur client-server:
+     7→   - Mesin simulasi (evaluasi gerbang, propagasi pulsa dengan
+     8→     delay per gerbang) berjalan penuh di SERVER PYTHON.
+     9→   - Browser hanya mengirim perintah (toggle, connect, delete,
+    10→     invert, load_preset, ...) lalu memutar "timeline event"
+    11→     yang dikembalikan server sebagai animasi.
+    12→   - Rangkaian tersimpan otomatis ke SQLite di server dan
+    13→     dipulihkan saat halaman dibuka lagi.
+    14→   Perbaikan v1.3.2 (penjaga palItemUp) & v1.3.1 (nyala lampu)
+    15→   tetap dipertahankan.
+    16→   ========================================================= */
+    17→
+    18→/* ---------- klien API server simulasi ---------- */
+    19→const XP=new URLSearchParams(location.search).get('XTransformPort');
+    20→const API=p=>XP?p+'?XTransformPort='+encodeURIComponent(XP):p;
+    21→async function post(path,body){
+    22→  const r=await fetch(API(path),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+    23→  let j=null;try{j=await r.json();}catch(_){/* bukan json */}
+    24→  if(!r.ok||(j&&j.ok===false))throw new Error((j&&j.error)||('HTTP '+r.status));
+    25→  return j||{};
+    26→}
+    27→const CID_KEY='logiclab_circuit';
+    28→let CID=null,META={eq:{},invert:{},truth:{},presets:{}},LAST_MORE=false,HORIZON=1500;
+    29→let q=Promise.resolve();          /* antrian perintah — menjamin urutan */
+    30→const tlTimers=new Set();let tickTimer=null;   /* pemutar timeline event */
+    31→let batchEndReal=0; /* real-time saat jendela tick terakhir SELESAI diputar
+    32→                       (visual = jam server). Dipakai menghitung vlag. */
+    33→let tlEpoch=0;   /* generasi rantai tick — clearTimeline() menaikkan epok;
+    34→                    respons /api/tick yang usang dibuang (lihat playTimeline) */
+    35→function schedEv(fn,dt){const id=setTimeout(()=>{tlTimers.delete(id);fn();},Math.max(0,dt));tlTimers.add(id);}
+    36→function cancelTickChain(){ /* batalkan rantai tick SAJA — timer denyut yang
+    37→  tertunda dibiarkan hidup agar ritme PULSE tidak terputus tiap perintah */
+    38→  if(tickTimer){clearTimeout(tickTimer);tickTimer=null;}
+    39→  tlEpoch++; /* respons tick yang masih di jalan jadi usang */
+    40→}
+    41→function flashSaved(){
+    42→  const el=document.getElementById('statSrv');if(!el)return;
+    43→  el.classList.add('lit');el.textContent='SERVER PYTHON · TERSIMPAN ✓';
+    44→  setTimeout(()=>{el.classList.remove('lit');el.textContent='SERVER PYTHON · DB ✓';},1400);
+    45→}
+    46→function send(cmd,args){
+    47→  const run=()=>{
+    48→    const sentAt=performance.now(); /* acuan grid: t=0 jawaban = saat KIRIM */
+    49→    const vlagUsed=(tlTimers.size>0||tickTimer!==null)
+    50→      ?Math.max(0,Math.min(HORIZON,(batchEndReal-sentAt)/speedF))
+    51→      :0;
+    52→    return post('/api/command',{circuit:CID,cmd,args:args||{},
+    53→      /* vlag: seberapa jauh visual tertinggal di belakang jam server (ms
+    54→         virtual) — server mengeksekusi perintah di titik yang SEDANG dilihat
+    55→         pengguna, bukan di ujung jendela tick, sehingga denyut PULSE tidak
+    56→         melompat tiap ada perintah lain (bug tekan-saklar-lain) */
+    57→      vlag:vlagUsed}).then(res=>{
+    58→    if(res.circuitId){CID=res.circuitId;try{localStorage.setItem(CID_KEY,CID);}catch(_){/* abaikan */}}
+    59→    if(res.horizon)HORIZON=res.horizon;
+    60→    LAST_MORE=!!res.hasMore;
+    61→    /* JANGKARKAN batch jawaban ke grid lama: t=0 jawaban (titik eksekusi
+    62→       perintah) wajib jatuh tepat di SAAT PERINTAH DIKIRIM pada grid yang
+    63→       sedang diputar. Dulu pad=0 menjangkarkannya ke saat respons DATANG —
+    64→       seluruh event mundur sejauh RTT jaringan (fetch+proxy+SQLite) tiap
+    65→       ada perintah: denyut PULSE tersendat singkat tiap saklar ditekan dan
+    66→       grid bergeser permanen +RTT. Bila vlag=0 (tak ada pemutaran) batch
+    67→       memang mulai segar dari saat ini. */
+    68→    const anchor=vlagUsed>0?(sentAt-performance.now()):0;
+    69→    /* keep=true bila memang ada pemutaran berjalan: timer denyut tertunda
+    70→       TETAP hidup dan batch jawaban menyambung mulus ke grid yang sama */
+    71→    playTimeline(res.events||[],anchor,tlTimers.size>0||tickTimer!==null);
+    72→    if(res.saved)flashSaved();
+    73→    return res;
+    74→  }).catch(err=>{toast('Server: '+err.message);});
+    75→  };
+    76→  q=q.then(run,run);
+    77→  return q;
+    78→}
+    79→function moveSync(n){ /* posisi tidak memengaruhi logika — kirim di luar antrian */
+    80→  post('/api/command',{circuit:CID,cmd:'move_node',args:{node:n.id,x:n.x,y:n.y}}).catch(()=>{});
+    81→}
+    82→function clearTimeline(){
+    83→  tlTimers.forEach(clearTimeout);tlTimers.clear();
+    84→  if(tickTimer){clearTimeout(tickTimer);tickTimer=null;}
+    85→  tlEpoch++; /* /api/tick yang masih di jalan otomatis jadi usang */
+    86→}
+    87→function playTimeline(events,pad,keep){
+    88→  if(keep)cancelTickChain();else clearTimeline();
+    89→  const t0=performance.now();
+    90→  /* pad boleh NEGATIF: jawaban perintah dijangkarkan ke grid lama (t=0 =
+    91→     titik eksekusi yg diputar pada saat perintah dikirim). Event yg sudah
+    92→     lewat tetap aman — schedEv mematok dt>=0 (tembak segera, urut kronologis). */
+    93→  const padMs=Number.isFinite(pad)?pad:0;
+    94→  for(const ev of events){
+    95→    schedEv(()=>applyServerEvent(ev),(ev.t*speedF)+padMs-(performance.now()-t0));
+    96→  }
+    97→  /* ujung real-time jendela virtual ini — acuan vlag perintah berikutnya */
+    98→  const nextBase=t0+padMs+HORIZON*speedF;
+    99→  batchEndReal=nextBase;
+   100→  if(LAST_MORE){ /* masih ada event tertunda di server (osilator PULSE dsb.) */
+   101→    const ep=tlEpoch; /* rantai ini hanya sah selama epok tak berubah */
+   102→    /* BUG UTAMA "KEDIP LEBIH CEPAT DARI FREKUENSI": awal batch lanjutan
+   103→       dulu diselaraskan ke t0+HORIZON dengan t0 = saat batch INI datang,
+   104→       padahal basis grid batch ini adalah t0+pad (tick diminta lebih awal,
+   105→       jadi pad>0). Akibatnya tiap sambungan batch bergeser makin maju:
+   106→       1500 ms waktu virtual diputar hanya dalam ~wait ms waktu nyata dan
+   107→       denyut PULSE tampil ~1,4-2× lebih cepat dari frekuensinya. Kini
+   108→       batch lanjutan diselaraskan ke ujung grid batch ini (t0+pad+HORIZON)
+   109→       dan tick diminta tepat waktu (~450 ms sebelum batch berikutnya),
+   110→       sehingga laju pemutaran selalu 1:1 dengan jam virtual server. */
+   111→    const wait=Math.max(250,nextBase-performance.now()-450);
+   112→    tickTimer=setTimeout(()=>{
+   113→      tickTimer=null;
+   114→      post('/api/tick',{circuit:CID}).then(res=>{
+   115→        /* Guard epok: setiap POST /api/tick memajukan jam virtual server
+   116→           1500 ms — respons tick yang kembali SETELAH sebuah perintah
+   117→           (rantai sudah diganti cancelTickChain/clearTimeline) USANG dan
+   118→           tidak boleh menumbuhkan rantai tick kedua (dulu: rantai
+   119→           berlipat → jam virtual melaju berlipat → kedipan jauh lebih
+   120→           cepat). */
+   121→        if(ep!==tlEpoch)return;
+   122→        if(res.horizon)HORIZON=res.horizon;
+   123→        LAST_MORE=!!res.hasMore;
+   124→        /* Sambung batch berikutnya TANPA membatalkan sisa timer batch ini
+   125→           (keep=true) — selaras ke nextBase (bukan ke saat-respons) agar
+   126→           laju antarbatch selalu 1:1 dengan jam virtual. */
+   127→        playTimeline(res.events||[],nextBase-performance.now(),true);
+   128→      }).catch(()=>{});
+   129→    },wait);
+   130→  }
+   131→}
+   132→function applyServerEvent(ev){
+   133→  const n=gates.get(ev.node);
+   134→  switch(ev.kind){
+   135→    case 'pin':{
+   136→      if(!n)return;
+   137→      n.inVals[ev.pin]=ev.value;
+   138→      const pe=n.pinEls[ev.pin];if(pe)pe.classList.toggle('on',ev.value===1);
+   139→      if(n.type==='LAMP')n.el.classList.toggle('on',ev.value===1);
+   140→      break;
+   141→    }
+   142→    case 'out':{
+   143→      if(!n)return;
+   144→      n.out=ev.value;
+   145→      if(n.outPin)n.outPin.classList.toggle('on',ev.value===1);
+   146→      /* PULSE: gelombang simbol ikut nyala/mati (menumpang event yang sama — murah) */
+   147→      if(n.type==='PULSE')n.el.classList.toggle('on',ev.value===1);
+   148→      break;
+   149→    }
+   150→    case 'wire':{
+   151→      const w=wires.get(ev.wire);if(!w)return;
+   152→      w.value=ev.value;applyWireVisual(w);
+   153→      break;
+   154→    }
+   155→    case 'switch':break; /* visual saklar sudah diterapkan optimistik */
+   156→  }
+   157→  refreshInspectorLive();
+   158→}
+   159→const NS='http://www.w3.org/2000/svg';
+   160→const svg=document.getElementById('canvas');
+   161→const wrap=document.getElementById('canvasWrap');
+   162→const gates=new Map();   // id -> node
+   163→const wires=new Map();   // id -> kabel
+   164→let idc=1, selected=null, speedF=1;
+   165→let drag=null, wireDrag=null, preview=null;
+   166→let longPress=null, ctxNode=null;
+   167→const pts=new Map(); let pinch=null, panSt=null;
+   168→const view={x:0,y:0,k:1};
+   169→
+   170→const TYPES={
+   171→  SWITCH:{name:'SAKLAR',inputs:0},
+   172→  PULSE:{name:'PULSE',inputs:0},
+   173→  AND:{name:'AND',inputs:2},  OR:{name:'OR',inputs:2},
+   174→  NOT:{name:'NOT',inputs:1},  XOR:{name:'XOR',inputs:2},
+   175→  XNOR:{name:'XNOR',inputs:2},
+   176→  NAND:{name:'NAND',inputs:2},NOR:{name:'NOR',inputs:2},
+   177→  LAMP:{name:'LAMPU',inputs:1}
+   178→};
+   179→/* evaluasi gerbang, persamaan & tabel kebenaran kini dihitung di SERVER —
+   180→   diterima dari /api/session melalui META.eq, META.truth, META.invert */
+   181→/* geometri simbol skematik (koordinat lokal node) */
+   182→/* outStub = panjang garis terminal sisi keluaran (dulu pin bulat langsung
+   183→   menempel badan/bubble — kini ada jarak garis ala Proteus/LTspice) */
+   184→const SYM={
+   185→  AND:{body:'M4 0 L26 0 A31 31 0 0 1 26 62 L4 62 Z',stub:4,outX:57,outStub:9},
+   186→  NAND:{body:'M4 0 L26 0 A31 31 0 0 1 26 62 L4 62 Z',stub:4,bubble:[62,31],outX:67,outStub:8},
+   187→  OR:{body:'M2 0 Q18 31 2 62 Q34 62 56 31 Q34 0 2 0 Z',stub:10,outX:56,outStub:9},
+   188→  NOR:{body:'M2 0 Q18 31 2 62 Q34 62 56 31 Q34 0 2 0 Z',stub:10,bubble:[61,31],outX:66,outStub:8},
+   189→  XOR:{body:'M2 0 Q18 31 2 62 Q34 62 56 31 Q34 0 2 0 Z',extra:'M-6 0 Q10 31 -6 62',stub:10,outX:56,outStub:9},
+   190→  XNOR:{body:'M2 0 Q18 31 2 62 Q34 62 56 31 Q34 0 2 0 Z',extra:'M-6 0 Q10 31 -6 62',stub:10,bubble:[61,31],outX:66,outStub:8},
+   191→  NOT:{body:'M4 2 L40 20 L4 38 Z',stub:4,bubble:[45,20],outX:50,outStub:8}
+   192→};
+   193→function nodeGeom(type){
+   194→  if(type==='SWITCH')return{w:56,h:52,inY:[],outX:56,outY:26,outStub:10};
+   195→  if(type==='PULSE')return{w:56,h:52,inY:[],outX:56,outY:26,outStub:10};
+   196→  if(type==='LAMP')return{w:38,h:36,inY:[18],outX:null,outY:null,inStub:9};
+   197→  if(type==='NOT')return{w:58,h:40,inY:[20],outX:58,outY:20,outStub:8,inStub:4};
+   198→  const s=SYM[type];
+   199→  return{w:s.outX+s.outStub,h:62,inY:[20,42],outX:s.outX+s.outStub,outY:31,outStub:s.outStub,inStub:s.stub};
+   200→}
+   201→const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+   202→const pad=n=>String(n).padStart(2,'0');
+   203→const fmtHz=f=>((Math.round(f*10)/10).toString().replace('.',','))+' Hz';
+   204→const fmtDuty=d=>Math.round(d)+'%';
+   205→const mobileMode=()=>matchMedia('(max-width:820px)').matches;
+   206→function el(tag,attrs,parent){
+   207→  const n=document.createElementNS(NS,tag);
+   208→  for(const k in attrs)n.setAttribute(k,attrs[k]);
+   209→  if(parent)parent.appendChild(n);
+   210→  return n;
+   211→}
+   212→/* ---------- sistem view (geser & zoom) ---------- */
+   213→function relPt(e){const r=svg.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};}
+   214→function toWorld(cx,cy){const r=svg.getBoundingClientRect();return{x:(cx-r.left-view.x)/view.k,y:(cy-r.top-view.y)/view.k};}
+   215→function svgPoint(e){return toWorld(e.clientX,e.clientY);}
+   216→function worldW(){return svg.clientWidth/view.k;}
+   217→function worldH(){return svg.clientHeight/view.k;}
+   218→function worldCenter(){return{x:(svg.clientWidth/2-view.x)/view.k,y:(svg.clientHeight/2-view.y)/view.k};}
+   219→function applyView(){
+   220→  viewG.setAttribute('transform',`translate(${view.x.toFixed(1)} ${view.y.toFixed(1)}) scale(${view.k.toFixed(3)})`);
+   221→  wrap.style.backgroundPosition=`${view.x.toFixed(1)}px ${view.y.toFixed(1)}px`;
+   222→  wrap.style.backgroundSize=`${(22*view.k).toFixed(1)}px ${(22*view.k).toFixed(1)}px`;
+   223→}
+   224→function zoomAt(px,py,f){
+   225→  const k=clamp(view.k*f,0.45,2.4);
+   226→  view.x=px-(px-view.x)*k/view.k;
+   227→  view.y=py-(py-view.y)*k/view.k;
+   228→  view.k=k;applyView();
+   229→}
+   230→function fitView(){
+   231→  if(!gates.size){view.x=0;view.y=0;view.k=1;applyView();layoutChrome();return;}
+   232→  let minx=1e9,miny=1e9,maxx=-1e9,maxy=-1e9;
+   233→  for(const n of gates.values()){
+   234→    const g=nodeGeom(n.type);
+   235→    minx=Math.min(minx,n.x);miny=Math.min(miny,n.y);
+   236→    maxx=Math.max(maxx,n.x+g.w);maxy=Math.max(maxy,n.y+g.h+22);
+   237→  }
+   238→  const cw=svg.clientWidth,ch=svg.clientHeight,p=46;
+   239→  const k=clamp(Math.min(cw/(maxx-minx+p*2),ch/(maxy-miny+p*2)),0.45,1.6);
+   240→  view.k=k;
+   241→  view.x=(cw-(maxx-minx)*k)/2-minx*k;
+   242→  view.y=(ch-(maxy-miny)*k)/2-miny*k;
+   243→  applyView();
+   244→}
+   245→function pinPos(n,kind,idx){
+   246→  const g=nodeGeom(n.type);
+   247→  if(kind==='in')return{x:n.x,y:n.y+g.inY[idx]};
+   248→  return{x:n.x+g.outX,y:n.y+g.outY};
+   249→}
+   250→function bezierPath(a,b){
+   251→  const dx=clamp(Math.abs(b.x-a.x)*0.5,36,130);
+   252→  return `M${a.x} ${a.y} C${a.x+dx} ${a.y} ${b.x-dx} ${b.y} ${b.x} ${b.y}`;
+   253→}
+   254→
+   255→/* ---------- layer SVG ---------- */
+   256→const gridbg=el('rect',{class:'gridbg',x:0,y:0,width:'100%',height:'100%',fill:'transparent','pointer-events':'all'},svg);
+   257→const viewG=el('g',{},svg);
+   258→const wireLayer=el('g',{},viewG);
+   259→const nodeLayer=el('g',{},viewG);
+   260→const previewLayer=el('g',{'pointer-events':'none'},viewG);
+   261→/* gradien cahaya lampu: inti bohlam & halo memudar */
+   262→const defs=el('defs',{},svg);
+   263→const lampGrad=el('radialGradient',{id:'lampGrad',cx:'50%',cy:'42%',r:'68%'},defs);
+   264→el('stop',{offset:'0%','stop-color':'#FFFCE0'},lampGrad);
+   265→el('stop',{offset:'40%','stop-color':'#FFD84D'},lampGrad);
+   266→el('stop',{offset:'100%','stop-color':'#E39B00'},lampGrad);
+   267→const lampHaloG=el('radialGradient',{id:'lampHalo'},defs);
+   268→el('stop',{offset:'0%','stop-color':'#FFD34D','stop-opacity':'0.8'},lampHaloG);
+   269→el('stop',{offset:'55%','stop-color':'#F7C948','stop-opacity':'0.3'},lampHaloG);
+   270→el('stop',{offset:'100%','stop-color':'#F7C948','stop-opacity':'0'},lampHaloG);
+   271→/* petunjuk kanvas kosong + watermark sudut */
+   272→const hintG=el('g',{},viewG);
+   273→el('line',{class:'hint-line',x1:-26,y1:-34,x2:26,y2:-34},hintG);
+   274→const ht1=el('text',{class:'hint-t1',y:-8},hintG); ht1.textContent='SERET KOMPONEN KE KANVAS';
+   275→const ht2=el('text',{class:'hint-t2',y:14},hintG); ht2.textContent='sambungkan pin ○ — klik saklar — lihat pulsa merambat';
+   276→const mark=el('text',{class:'wm-mark','text-anchor':'end'},svg);
+   277→mark.textContent='LogicaLo · MESIN PYTHON · v2.0';
+   278→function layoutChrome(){
+   279→  hintG.setAttribute('transform',`translate(${svg.clientWidth/2} ${svg.clientHeight*0.46})`);
+   280→  mark.setAttribute('x',svg.clientWidth-14);
+   281→  mark.setAttribute('y',svg.clientHeight-12);
+   282→}
+   283→
+   284→/* ---------- pembuatan node ---------- */
+   285→/* node dibuat oleh SERVER (id & keadaan awal dari respons API) */
+   286→function buildNode(d){
+   287→  const t=TYPES[d.type];
+   288→  const node={
+   289→    id:d.id,type:d.type,label:d.label||t.name,
+   290→    x:Math.round(d.x),y:Math.round(d.y),
+   291→    on:!!d.on,
+   292→    out:d.out||0,
+   293→    delay:d.delay||85,
+   294→    freq:d.freq||2,
+   295→    duty:(d.duty!=null?d.duty:50),
+   296→    inVals:(d.inVals||Array(t.inputs).fill(0)).slice(0,t.inputs),
+   297→    inWires:Array(t.inputs).fill(null),outWires:[],
+   298→    pinEls:[],outPin:null,knob:null,el:null
+   299→  };
+   300→  while(node.inVals.length<t.inputs)node.inVals.push(0);
+   301→  gates.set(node.id,node);
+   302→  buildNodeEl(node);
+   303→  return node;
+   304→}
+   305→function addGate(type,x,y,label){
+   306→  return send('add_node',{type,x:Math.round(x),y:Math.round(y),label:label||null}).then(res=>{
+   307→    if(!res.node)return null;
+   308→    const n=buildNode(res.node);
+   309→    updateEmptyHint();refreshStats();
+   310→    histCommit();
+   311→    return n;
+   312→  });
+   313→}
+   314→function buildNodeEl(node){
+   315→  const g=el('g',{class:'node node-'+node.type.toLowerCase()},nodeLayer);
+   316→  g.setAttribute('transform',`translate(${node.x} ${node.y})`);
+   317→  g.dataset.id=node.id;
+   318→  const inner=el('g',{class:'ninner'},g);
+   319→  const geo=nodeGeom(node.type);
+   320→  /* bidang pukul transparan: sentuhan di seluruh kotak node (termasuk bagian
+   321→     cekung/hampa) pasti mengangkat node — bukan menggeser kanvas */
+   322→  el('rect',{class:'nhit',x:-8,y:-8,width:(geo.outX!=null?geo.outX:geo.w)+16,height:geo.h+16,rx:2},inner);
+   323→  el('rect',{class:'selrect',x:-8,y:-8,width:(geo.outX!=null?geo.outX:geo.w)+16,height:geo.h+16,rx:2},inner);
+   324→
+   325→  if(node.type==='SWITCH'){
+   326→    el('rect',{class:'sw-body',x:0,y:0,width:46,height:52,rx:3},inner);
+   327→    el('line',{class:'sw-track',x1:17,y1:12,x2:17,y2:40},inner);
+   328→    const t1=el('text',{class:'sw-lab',x:34,y:18},inner);t1.textContent='1';
+   329→    const t0=el('text',{class:'sw-lab',x:34,y:45},inner);t0.textContent='0';
+   330→    const kn=el('g',{class:'sw-knob'},inner);
+   331→    kn.style.transform=`translate(17px, ${node.on?14:38}px)`;
+   332→    el('circle',{class:'sw-knobc',r:7.5},kn);
+   333→    node.knob=kn;
+   334→  }else if(node.type==='PULSE'){
+   335→    /* PEMBANGKIT PULSA: kotak + simbol gelombang kotak + label frekuensi */
+   336→    el('rect',{class:'pu-body',x:0,y:0,width:46,height:52,rx:3},inner);
+   337→    el('path',{class:'pu-wave',d:'M8 34 h6 V18 h7 v16 h7 V18 h7 v16 h3'},inner);
+   338→    const ft=el('text',{class:'pu-freq',x:23,y:46},inner);
+   339→    ft.textContent=fmtHz(node.freq||2);
+   340→    node.freqText=ft;
+   341→  }else if(node.type==='LAMP'){
+   342→    /* halo cahaya — dua lapis, hanya tampak saat menyala */
+   343→    el('circle',{class:'lamp-halo h1',cx:21,cy:18,r:19},inner);
+   344→    el('circle',{class:'lamp-halo h2',cx:21,cy:18,r:27},inner);
+   345→    /* jari-jari sinar (7 arah — arah kabel dibiarkan kosong) */
+   346→    const rayG=el('g',{class:'lamp-rays'},inner);
+   347→    [0,45,90,135,225,270,315].forEach(a=>{
+   348→      const r=a*Math.PI/180;
+   349→      el('line',{class:'lamp-ray',
+   350→        x1:(21+Math.cos(r)*15.5).toFixed(2),y1:(18+Math.sin(r)*15.5).toFixed(2),
+   351→        x2:(21+Math.cos(r)*21.5).toFixed(2),y2:(18+Math.sin(r)*21.5).toFixed(2)},rayG);
+   352→    });
+   353→    el('circle',{class:'lamp-ring',cx:21,cy:18,r:17},inner);
+   354→    el('circle',{class:'lamp-c',cx:21,cy:18,r:12.5},inner);
+   355→    el('path',{class:'lamp-fil',d:'M16.5 18.5 q2.2 -5 4.5 0 q2.3 5 4.5 0'},inner);
+   356→    el('line',{class:'lamp-x',x1:14.7,y1:11.7,x2:27.3,y2:24.3},inner);
+   357→    el('line',{class:'lamp-x',x1:14.7,y1:24.3,x2:27.3,y2:11.7},inner);
+   358→  }else{
+   359→    const s=SYM[node.type];
+   360→    if(s.extra)el('path',{class:'gbody',d:s.extra,fill:'none'},inner);
+   361→    el('path',{class:'gbody',d:s.body},inner);
+   362→    if(s.bubble)el('circle',{class:'bub',cx:s.bubble[0],cy:s.bubble[1],r:5},inner);
+   363→  }
+   364→
+   365→  /* terminal = GRUP garis + titik kecil tersembunyi + bidang pukul lega;
+   366→     garis terminal ikut grup pin agar warna sinyal mengikuti class 'on' */
+   367→  geo.inY.forEach((y,i)=>{
+   368→    const gp=el('g',{class:'pin in empty'+(node.inVals[i]===1?' on':''),transform:`translate(0 ${y})`},inner);
+   369→    if(geo.inStub)el('line',{class:'pin-stub',x1:0,y1:0,x2:geo.inStub,y2:0},gp);
+   370→    el('circle',{class:'pin-hit',r:9.5},gp);
+   371→    el('circle',{class:'pin-dot',r:3},gp);
+   372→    gp.addEventListener('pointerdown',e=>startWireDrag(node,'in',i,e));
+   373→    node.pinEls.push(gp);
+   374→  });
+   375→  if(geo.outX!=null){
+   376→    const gp=el('g',{class:'pin out'+(node.out===1?' on':''),transform:`translate(${geo.outX} ${geo.outY})`},inner);
+   377→    if(geo.outStub)el('line',{class:'pin-stub',x1:-geo.outStub,y1:0,x2:0,y2:0},gp);
+   378→    el('circle',{class:'pin-hit',r:9.5},gp);
+   379→    el('circle',{class:'pin-dot',r:3},gp);
+   380→    gp.addEventListener('pointerdown',e=>startWireDrag(node,'out',0,e));
+   381→    node.outPin=gp;
+   382→  }
+   383→  const lt=el('text',{class:'nlab',x:(geo.outX!=null?geo.outX:geo.w)/2,y:geo.h+14},inner);
+   384→  lt.textContent=node.label;
+   385→
+   386→  /* pulihkan keadaan visual bila elemen dibangun ulang saat sudah menerima sinyal */
+   387→  if(node.type==='LAMP'&&node.inVals[0]===1)g.classList.add('on');
+   388→  if(node.type==='SWITCH'&&node.on)g.classList.add('on');
+   389→  if(node.type==='PULSE'&&node.out===1)g.classList.add('on');
+   390→
+   391→  g.addEventListener('pointerdown',e=>{
+   392→    if(e.pointerType==='mouse'&&e.button!==0)return;
+   393→    if(e.target.closest('.pin'))return;
+   394→    e.stopPropagation();
+   395→    const isMouse=e.pointerType==='mouse';
+   396→    if(isMouse)select(node);
+   397→    const p=svgPoint(e);
+   398→    drag={node,dx:p.x-node.x,dy:p.y-node.y,sx:e.clientX,sy:e.clientY,moved:false,pid:e.pointerId,selDone:isMouse};
+   399→    if(!isMouse){
+   400→      longPress={pid:e.pointerId,timer:setTimeout(()=>fireLP(node),470)};
+   401→    }
+   402→  });
+   403→  node.el=g;
+   404→}
+   405→
+   406→/* ---------- mesin simulasi → SERVER PYTHON ----------
+   407→   Browser tidak lagi menghitung logika. Saklar dikirim sebagai
+   408→   perintah; server menghitung propagasi pulsa (dengan delay per
+   409→   gerbang) dan mengirim timeline event yang diputar di sini.  */
+   410→function toggleSwitch(node){
+   411→  node.on=!node.on;
+   412→  node.out=node.on?1:0;
+   413→  node.el.classList.toggle('on',node.on);
+   414→  node.knob.style.transform=`translate(17px, ${node.on?14:38}px)`;
+   415→  node.outPin.classList.toggle('on',node.out===1);
+   416→  refreshInspectorLive();
+   417→  send('toggle',{node:node.id});
+   418→}
+   419→
+   420→/* ---------- kabel ---------- */
+   421→function buildWireEl(w){
+   422→  const g=el('g',{class:'wire'},wireLayer);
+   423→  const hit=el('path',{class:'w-hit'},g);
+   424→  const vis=el('path',{class:'w-vis'},g);
+   425→  const cut=el('g',{class:'w-cut'},g);
+   426→  el('circle',{class:'w-cutc',r:8.5},cut);
+   427→  el('path',{class:'w-cutx',d:'M-3.2 -3.2 L3.2 3.2 M3.2 -3.2 L-3.2 3.2'},cut);
+   428→  hit.addEventListener('pointerenter',()=>g.classList.add('hov'));
+   429→  hit.addEventListener('pointerleave',()=>g.classList.remove('hov'));
+   430→  hit.addEventListener('pointerdown',e=>{e.stopPropagation();disconnect(w);});
+   431→  w.el={g,hit,vis,cut};
+   432→}
+   433→function positionWire(w){
+   434→  if(!w.el)return;
+   435→  const a=pinPos(gates.get(w.from),'out',0), b=pinPos(gates.get(w.to),'in',w.toPin);
+   436→  const d=bezierPath(a,b);
+   437→  w.el.vis.setAttribute('d',d);
+   438→  w.el.hit.setAttribute('d',d);
+   439→  const dx=clamp(Math.abs(b.x-a.x)*0.5,36,130);
+   440→  const mx=(a.x+b.x+3*(a.x+dx)+3*(b.x-dx))/8;
+   441→  w.el.cut.setAttribute('transform',`translate(${mx} ${(a.y+b.y)/2})`);
+   442→}
+   443→function applyWireVisual(w){w.el.vis.classList.toggle('on',w.value===1);}
+   444→function connect(fromId,toId,toPin){
+   445→  const from=gates.get(fromId),to=gates.get(toId);
+   446→  if(!from||!to||fromId===toId)return;
+   447→  if(to.inWires[toPin])detachWireLocal(to.inWires[toPin]); /* server juga otomatis mengganti kabel lama — tanpa entri riwayat ganda */
+   448→  const w={id:'t'+(idc++),from:fromId,to:toId,toPin,value:from.out,el:null};
+   449→  wires.set(w.id,w);
+   450→  from.outWires.push(w);to.inWires[toPin]=w;
+   451→  to.pinEls[toPin].classList.remove('empty');
+   452→  buildWireEl(w);positionWire(w);applyWireVisual(w);
+   453→  refreshStats();
+   454→  histCommit();
+   455→  send('connect',{from:fromId,to:toId,pin:toPin,id:w.id}).then(res=>{
+   456→    if(res.wire&&wires.has(w.id)){wires.delete(w.id);w.id=res.wire.id;wires.set(w.id,w);}
+   457→  });
+   458→}
+   459→function detachWireLocal(w){
+   460→  if(!wires.has(w.id))return;
+   461→  wires.delete(w.id);
+   462→  const f=gates.get(w.from),t=gates.get(w.to);
+   463→  if(f)f.outWires=f.outWires.filter(x=>x!==w);
+   464→  if(t&&t.inWires[w.toPin]===w){
+   465→    t.inWires[w.toPin]=null;
+   466→    t.pinEls[w.toPin].classList.add('empty');
+   467→    t.pinEls[w.toPin].classList.remove('on');
+   468→  }
+   469→  if(w.el)w.el.g.remove();
+   470→}
+   471→function disconnect(w){
+   472→  if(!wires.has(w.id))return;
+   473→  detachWireLocal(w);
+   474→  refreshStats();
+   475→  histCommit();
+   476→  send('disconnect',{wire:w.id});
+   477→}
+   478→function rewire(w,toId,toPin){
+   479→  const oldT=gates.get(w.to);
+   480→  oldT.inWires[w.toPin]=null;
+   481→  oldT.pinEls[w.toPin].classList.add('empty');
+   482→  oldT.pinEls[w.toPin].classList.remove('on');
+   483→  const nt=gates.get(toId);
+   484→  if(nt.inWires[toPin])detachWireLocal(nt.inWires[toPin]); /* server rewire sudah melepas kabel lama di pin tujuan */
+   485→  w.to=toId;w.toPin=toPin;
+   486→  nt.inWires[toPin]=w;
+   487→  nt.pinEls[toPin].classList.remove('empty');
+   488→  positionWire(w);
+   489→  histCommit();
+   490→  send('rewire',{wire:w.id,to:toId,pin:toPin});
+   491→}
+   492→function findPinTarget(p,kind,excludeId){
+   493→  let best=null,bd=clamp(16/view.k,14,34);
+   494→  for(const n of gates.values()){
+   495→    if(n.id===excludeId)continue;
+   496→    const g=nodeGeom(n.type);
+   497→    if(kind==='in'){
+   498→      g.inY.forEach((y,i)=>{
+   499→        const d=Math.hypot(p.x-n.x,p.y-(n.y+y));
+   500→        if(d<bd){bd=d;best={node:n,kind,idx:i};}
+   501→      });
+   502→    }else if(g.outX!=null){
+   503→      const d=Math.hypot(p.x-(n.x+g.outX),p.y-(n.y+g.outY));
+   504→      if(d<bd){bd=d;best={node:n,kind,idx:0};}
+   505→    }
+   506→  }
+   507→  return best;
+   508→}
+   509→
+   510→/* ---------- interaksi: tarik kabel ---------- */
+   511→function startWireDrag(node,kind,idx,e){
+   512→  e.stopPropagation();e.preventDefault();
+   513→  let fixed,exclude=node.id,existing=null,want;
+   514→  if(kind==='out'){fixed=pinPos(node,'out',0);want='in';}
+   515→  else{
+   516→    existing=node.inWires[idx];
+   517→    if(existing){const src=gates.get(existing.from);fixed=pinPos(src,'out',0);exclude=existing.from;want='in';}
+   518→    else{fixed=pinPos(node,'in',idx);want='out';}
+   519→  }
+   520→  wireDrag={node,kind,idx,existing,want,exclude,fixed,cand:null,candEl:null,pid:e.pointerId};
+   521→  wireDrag.srcEl=(kind==='out')?node.outPin:node.pinEls[idx];
+   522→  if(wireDrag.srcEl)wireDrag.srcEl.classList.add('src'); /* tandai titik yang dipegang */
+   523→  preview=el('path',{class:'wire-preview'},previewLayer);
+   524→  preview.setAttribute('d',bezierPath(fixed,svgPoint(e)));
+   525→}
+   526→function setCand(c){
+   527→  if(wireDrag.candEl)wireDrag.candEl.classList.remove('drop');
+   528→  wireDrag.cand=c;wireDrag.candEl=null;
+   529→  if(c){
+   530→    wireDrag.candEl=(c.kind==='in')?c.node.pinEls[c.idx]:c.node.outPin;
+   531→    if(wireDrag.candEl)wireDrag.candEl.classList.add('drop');
+   532→  }
+   533→}
+   534→/* buletan dekat TIDAK permanen: hanya selama kabel ditarik, terminal dalam
+   535→   radius dekat ditandai (desktop + mobile), setelah lepas semua hilang */
+   536→let nearPins=new Set();
+   537→function setNearPins(list){
+   538→  const keep=new Set(list);
+   539→  nearPins.forEach(p=>{if(!keep.has(p))p.classList.remove('near');});
+   540→  list.forEach(p=>{if(!nearPins.has(p))p.classList.add('near');});
+   541→  nearPins=keep;
+   542→}
+   543→function clearNearPins(){
+   544→  nearPins.forEach(p=>p.classList.remove('near'));
+   545→  nearPins=new Set();
+   546→}
+   547→function moveWireDrag(e){
+   548→  const p=svgPoint(e);
+   549→  const cand=findPinTarget(p,wireDrag.want,wireDrag.exclude);
+   550→  setCand(cand);
+   551→  const nr=clamp(110/view.k,48,170),list=[];
+   552→  for(const n of gates.values()){
+   553→    if(n.id===wireDrag.exclude)continue;
+   554→    const g=nodeGeom(n.type);
+   555→    if(wireDrag.want==='in'){
+   556→      g.inY.forEach((y,i)=>{
+   557→        if(Math.hypot(p.x-n.x,p.y-(n.y+y))<nr)list.push(n.pinEls[i]);
+   558→      });
+   559→    }else if(g.outX!=null&&n.outPin){
+   560→      if(Math.hypot(p.x-(n.x+g.outX),p.y-(n.y+g.outY))<nr)list.push(n.outPin);
+   561→    }
+   562→  }
+   563→  setNearPins(list);
+   564→  const free=wireDrag.cand?pinPos(wireDrag.cand.node,wireDrag.cand.kind,wireDrag.cand.idx):p;
+   565→  preview.setAttribute('d',bezierPath(wireDrag.fixed,free));
+   566→}
+   567→function endWireDrag(){
+   568→  if(wireDrag.candEl)wireDrag.candEl.classList.remove('drop');
+   569→  if(wireDrag.srcEl)wireDrag.srcEl.classList.remove('src');
+   570→  clearNearPins();
+   571→  preview.remove();preview=null;
+   572→  const wd=wireDrag;wireDrag=null;
+   573→  const c=wd.cand;
+   574→  if(c){
+   575→    if(wd.kind==='out'&&c.kind==='in'&&c.node.id!==wd.node.id)connect(wd.node.id,c.node.id,c.idx);
+   576→    else if(wd.kind==='in'&&wd.existing&&c.kind==='in'){
+   577→      const w=wd.existing;
+   578→      if(c.node.id!==w.from&&!(c.node.id===w.to&&c.idx===w.toPin))rewire(w,c.node.id,c.idx);
+   579→    }
+   580→    else if(wd.kind==='in'&&!wd.existing&&c.kind==='out'&&c.node.id!==wd.node.id)connect(c.node.id,wd.node.id,wd.idx);
+   581→  }else if(wd.existing)disconnect(wd.existing);
+   582→}
+   583→function cancelWireDrag(){
+   584→  if(!wireDrag)return;
+   585→  if(wireDrag.candEl)wireDrag.candEl.classList.remove('drop');
+   586→  if(wireDrag.srcEl)wireDrag.srcEl.classList.remove('src');
+   587→  clearNearPins();
+   588→  if(preview){preview.remove();preview=null;}
+   589→  wireDrag=null;
+   590→}
+   591→
+   592→/* ---------- tekan lama & menu konteks ---------- */
+   593→function cancelLP(){if(longPress){clearTimeout(longPress.timer);longPress=null;}}
+   594→function cancelGestures(){drag=null;cancelWireDrag();cancelLP();}
+   595→function fireLP(node){
+   596→  longPress=null;
+   597→  cancelGestures();
+   598→  if(navigator.vibrate){try{navigator.vibrate(18);}catch(_){}}
+   599→  node.el.classList.add('pulse');
+   600→  setTimeout(()=>node.el.classList.remove('pulse'),340);
+   601→  openMenu(node);
+   602→}
+   603→const menu=document.getElementById('ctxMenu');
+   604→function openMenu(node){
+   605→  ctxNode=node;
+   606→  const invBtn=menu.querySelector('[data-act="invert"]');
+   607→  const propsBtn=menu.querySelector('[data-act="props"]');
+   608→  const isP=node.type==='PULSE';
+   609→  const can=node.type==='SWITCH'||!!META.invert[node.type];
+   610→  invBtn.classList.toggle('dis',!can);
+   611→  invBtn.title=can?'':'Tidak berlaku untuk komponen ini';
+   612→  /* PULSE: INVERT (yang dulu tampil redup/tak berlaku) diganti PROPERTIES —
+   613→     dialog slider frekuensi + duty cycle. */
+   614→  invBtn.style.display=isP?'none':'';
+   615→  propsBtn.style.display=isP?'':'none';
+   616→  menu.classList.add('show');
+   617→  positionMenu(node);
+   618→}
+   619→function positionMenu(node){
+   620→  const g=nodeGeom(node.type);
+   621→  const r=svg.getBoundingClientRect();
+   622→  const L=node.x*view.k+view.x+r.left, T=node.y*view.k+view.y+r.top;
+   623→  const W=(g.outX!=null?g.outX:g.w)*view.k;
+   624→  menu.style.visibility='hidden';
+   625→  const mw=menu.offsetWidth,mh=menu.offsetHeight;
+   626→  let x=L+W+10;
+   627→  if(x+mw>innerWidth-8)x=L-mw-10;
+   628→  x=clamp(x,8,innerWidth-mw-8);
+   629→  const y=clamp(T,8,innerHeight-mh-8);
+   630→  menu.style.left=x+'px';menu.style.top=y+'px';
+   631→  menu.style.visibility='';
+   632→}
+   633→function closeMenu(){if(!ctxNode)return;ctxNode=null;menu.classList.remove('show');}
+   634→menu.addEventListener('pointerdown',e=>e.stopPropagation());
+   635→menu.addEventListener('click',e=>{
+   636→  const b=e.target.closest('button');
+   637→  if(!b||b.classList.contains('dis'))return;
+   638→  const n=ctxNode;closeMenu();
+   639→  if(!n)return;
+   640→  if(b.dataset.act==='hapus'){deleteNode(n);toast('Komponen dihapus');}
+   641→  else if(b.dataset.act==='invert')doInvert(n);
+   642→  else if(b.dataset.act==='props')openPulseProps(n);
+   643→});
+   644→document.addEventListener('pointerdown',e=>{if(ctxNode&&!menu.contains(e.target))closeMenu();},true);
+   645→svg.addEventListener('contextmenu',e=>{
+   646→  e.preventDefault();
+   647→  const gEl=e.target.closest('.node');
+   648→  if(!gEl)return;
+   649→  const node=gates.get(gEl.dataset.id);
+   650→  if(node)openMenu(node);
+   651→});
+   652→function doInvert(node){
+   653→  if(node.type==='SWITCH'){toggleSwitch(node);toast('Saklar dialihkan');return;}
+   654→  if(!META.invert[node.type]){toast('Komponen ini tidak bisa di-invert');return;}
+   655→  const oldType=node.type, wasSel=selected===node;
+   656→  send('invert',{node:node.id}).then(res=>{
+   657→    if(!res.type)return;
+   658→    node.type=res.type;
+   659→    if(node.label===TYPES[oldType].name)node.label=res.label||TYPES[res.type].name;
+   660→    node.el.remove();node.pinEls=[];node.outPin=null;node.knob=null;
+   661→    buildNodeEl(node);
+   662→    if(wasSel)node.el.classList.add('selected');
+   663→    node.out=res.out;
+   664→    if(node.outPin)node.outPin.classList.toggle('on',node.out===1);
+   665→    node.outWires.forEach(positionWire);
+   666→    if(selected===node)renderInspector();
+   667→    histCommit();
+   668→    toast(`${TYPES[oldType].name} → ${res.type}`);
+   669→  });
+   670→}
+   671→
+   672→/* ---------- dialog PROPERTIES PULSE (frekuensi + duty cycle) ----------
+   673→   Dibuka dari menu klik kanan / tekan lama → PROPERTIES. Dua slider
+   674→   horizontal: FREKUENSI (langkah 0,25 Hz) & DUTY CYCLE (0–100%, langkah
+   675→   1%). 'input' hanya memperbarui label LOKAL — dulu set_freq dikirim pada
+   676→   setiap 'input' (puluhan per detik saat menggeser) dan tiap respons
+   677→   menumbuhkan rantai /api/tick baru sehingga jam virtual melaju berlipat
+   678→   dan denyut tampil jauh lebih cepat dari frekuensinya (bug 2q).
+   679→   'change' = sekali per pelepasan slider → kirim + satu entri riwayat. */
+   680→const pulseWrap=document.getElementById('pulseWrap');
+   681→let pdNode=null;
+   682→function openPulseProps(n){
+   683→  if(!n||n.type!=='PULSE')return;
+   684→  pdNode=n;
+   685→  document.getElementById('pdTitle').textContent=n.label||'PULSE';
+   686→  const f=n.freq||2,d=(n.duty!=null?n.duty:50);
+   687→  document.getElementById('pdFreq').value=String(f);
+   688→  document.getElementById('pdDutyR').value=String(d);
+   689→  document.getElementById('pdHz').textContent=fmtHz(f);
+   690→  document.getElementById('pdDuty').textContent=fmtDuty(d);
+   691→  pulseWrap.classList.add('show');
+   692→}
+   693→function closePulseProps(){pdNode=null;pulseWrap.classList.remove('show');}
+   694→function pdSyncInspector(){ /* inspektur hanya menampilkan nilai — ikutkan */
+   695→  if(!pdNode||selected!==pdNode)return;
+   696→  const hz=document.getElementById('puHz');if(hz)hz.textContent=fmtHz(pdNode.freq||2);
+   697→  const db=document.getElementById('puDuty');if(db)db.textContent=fmtDuty(pdNode.duty!=null?pdNode.duty:50);
+   698→}
+   699→document.getElementById('pdX').addEventListener('click',closePulseProps);
+   700→document.getElementById('pdOk').addEventListener('click',closePulseProps);
+   701→pulseWrap.addEventListener('pointerdown',e=>{if(e.target===pulseWrap)closePulseProps();});
+   702→document.addEventListener('keydown',e=>{
+   703→  if(e.key==='Escape'&&pulseWrap.classList.contains('show'))closePulseProps();
+   704→});
+   705→document.getElementById('pdFreq').addEventListener('input',()=>{
+   706→  if(!pdNode)return;
+   707→  const f=parseFloat(document.getElementById('pdFreq').value);
+   708→  pdNode.freq=f;
+   709→  document.getElementById('pdHz').textContent=fmtHz(f);
+   710→  if(pdNode.freqText)pdNode.freqText.textContent=fmtHz(f);
+   711→  pdSyncInspector();
+   712→});
+   713→document.getElementById('pdFreq').addEventListener('change',()=>{
+   714→  if(!pdNode)return;
+   715→  send('set_freq',{node:pdNode.id,freq:pdNode.freq});
+   716→  histCommit();
+   717→});
+   718→document.getElementById('pdDutyR').addEventListener('input',()=>{
+   719→  if(!pdNode)return;
+   720→  const d=parseFloat(document.getElementById('pdDutyR').value);
+   721→  pdNode.duty=d;
+   722→  document.getElementById('pdDuty').textContent=fmtDuty(d);
+   723→  pdSyncInspector();
+   724→});
+   725→document.getElementById('pdDutyR').addEventListener('change',()=>{
+   726→  if(!pdNode)return;
+   727→  send('set_duty',{node:pdNode.id,duty:pdNode.duty});
+   728→  histCommit();
+   729→});
+   730→
+   731→/* ---------- interaksi pointer global (geser, cubit, seret) ---------- */
+   732→const MOVE_T=6;
+   733→svg.addEventListener('pointerdown',e=>{
+   734→  if(e.pointerType==='mouse'&&e.button!==0)return;
+   735→  const p=relPt(e);
+   736→  pts.set(e.pointerId,p);
+   737→  if(pts.size===2){
+   738→    cancelGestures();
+   739→    const[a,b]=[...pts.values()];
+   740→    const mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
+   741→    pinch={d0:Math.hypot(a.x-b.x,a.y-b.y)||1,k0:view.k,
+   742→      w:{x:(mx-view.x)/view.k,y:(my-view.y)/view.k}};
+   743→    panSt=null;wrap.classList.remove('panning');
+   744→  }else if(e.target===gridbg){
+   745→    clearSelection();
+   746→    panSt={pid:e.pointerId,sx:p.x,sy:p.y,vx:view.x,vy:view.y,moved:false};
+   747→    wrap.classList.add('panning');
+   748→  }
+   749→},true);
+   750→function releasePointer(e){
+   751→  pts.delete(e.pointerId);
+   752→  if(pinch&&pts.size<2)pinch=null;
+   753→  if(panSt&&e.pointerId===panSt.pid){panSt=null;wrap.classList.remove('panning');}
+   754→  if(longPress&&(!e.pointerId||longPress.pid===e.pointerId))cancelLP();
+   755→}
+   756→window.addEventListener('pointermove',e=>{
+   757→  if(pts.has(e.pointerId))pts.set(e.pointerId,relPt(e));
+   758→  if(pinch&&pts.size>=2){
+   759→    const[a,b]=[...pts.values()];
+   760→    const d=Math.hypot(a.x-b.x,a.y-b.y)||1;
+   761→    const m={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+   762→    const k=clamp(pinch.k0*d/pinch.d0,0.45,2.4);
+   763→    view.k=k;view.x=m.x-pinch.w.x*k;view.y=m.y-pinch.w.y*k;
+   764→    applyView();return;
+   765→  }
+   766→  if(panSt&&e.pointerId===panSt.pid){
+   767→    const p=relPt(e);
+   768→    if(Math.hypot(p.x-panSt.sx,p.y-panSt.sy)>3)panSt.moved=true;
+   769→    view.x=panSt.vx+p.x-panSt.sx;
+   770→    view.y=panSt.vy+p.y-panSt.sy;
+   771→    applyView();return;
+   772→  }
+   773→  if(drag&&e.pointerId===drag.pid){
+   774→    if(Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)>MOVE_T){
+   775→      drag.moved=true;cancelLP();
+   776→      if(!drag.selDone){select(drag.node,{silent:true});drag.selDone=true;}
+   777→    }
+   778→    if(drag.moved){
+   779→      const p=svgPoint(e),n=drag.node;
+   780→      /* kanvas tak terbatas: node mengikuti jari 1:1 di mana pun —
+   781→         tanpa batas yang menyusut saat zoom-in atau bergeser saat pan */
+   782→      n.x=p.x-drag.dx;
+   783→      n.y=p.y-drag.dy;
+   784→      n.el.setAttribute('transform',`translate(${n.x} ${n.y})`);
+   785→      n.outWires.forEach(positionWire);
+   786→      n.inWires.forEach(w=>{if(w)positionWire(w);});
+   787→    }
+   788→  }
+   789→  if(wireDrag&&e.pointerId===wireDrag.pid)moveWireDrag(e);
+   790→  if(palAct)palItemMove(e);
+   791→});
+   792→window.addEventListener('pointerup',e=>{
+   793→  releasePointer(e);
+   794→  if(palAct&&e.pointerId===palAct.pid)palItemUp(e);
+   795→  if(drag&&e.pointerId===drag.pid){
+   796→    const d=drag;drag=null;
+   797→    if(!d.moved){
+   798→      if(d.node.type==='SWITCH'){
+   799→        toggleSwitch(d.node);
+   800→        if(!d.selDone&&!mobileMode())select(d.node);
+   801→      }else if(!d.selDone)select(d.node);
+   802→    }else{moveSync(d.node);histCommit();} /* posisi akhir ke server + masuk riwayat */
+   803→  }
+   804→  if(wireDrag&&e.pointerId===wireDrag.pid)endWireDrag();
+   805→});
+   806→window.addEventListener('pointercancel',e=>{
+   807→  releasePointer(e);
+   808→  drag=null;
+   809→  if(wireDrag)cancelWireDrag();
+   810→  cancelPalAct();
+   811→});
+   812→wrap.addEventListener('wheel',e=>{
+   813→  e.preventDefault();closeMenu();
+   814→  const r=svg.getBoundingClientRect();
+   815→  zoomAt(e.clientX-r.left,e.clientY-r.top,e.deltaY<0?1.13:1/1.13);
+   816→},{passive:false});
+   817→['gesturestart','gesturechange'].forEach(ev=>wrap.addEventListener(ev,e=>e.preventDefault()));
+   818→document.getElementById('zIn').addEventListener('click',()=>zoomAt(svg.clientWidth/2,svg.clientHeight/2,1.2));
+   819→document.getElementById('zOut').addEventListener('click',()=>zoomAt(svg.clientWidth/2,svg.clientHeight/2,1/1.2));
+   820→document.getElementById('zFit').addEventListener('click',fitView);
+   821→
+   822→/* ---------- seleksi & penghapusan ---------- */
+   823→function select(n,opts={}){
+   824→  if(selected===n){if(!opts.silent)renderInspector();return;}
+   825→  if(selected)selected.el.classList.remove('selected');
+   826→  selected=n;
+   827→  if(n){
+   828→    n.el.classList.add('selected');
+   829→    /* mobile: sheet TIDAK otomatis terbuka saat komponen disentuh.
+   830→       INSTRUKSI hanya muncul lewat ikon INSTRUKSI (persis perilaku desktop).
+   831→       Bila sheet kebetulan sedang terbuka, detailnya diperbarui di tempat. */
+   832→  }
+   833→  renderInspector();
+   834→}
+   835→function clearSelection(){select(null);}
+   836→function deleteNode(node){
+   837→  [...node.outWires].forEach(detachWireLocal);
+   838→  node.inWires.forEach(w=>{if(w)detachWireLocal(w);});
+   839→  node.el.remove();
+   840→  gates.delete(node.id);
+   841→  if(selected===node){selected=null;renderInspector();}
+   842→  refreshStats();updateEmptyHint();
+   843→  histCommit();
+   844→  send('delete_node',{node:node.id});
+   845→}
+   846→function clearAll(){
+   847→  clearTimeline();cancelGestures();
+   848→  [...wires.values()].forEach(w=>{if(w.el)w.el.g.remove();});
+   849→  [...gates.values()].forEach(n=>n.el.remove());
+   850→  /* pengaman: sapu langsung isi lapisan kabel & pratinjau — BERSIHKAN wajib
+   851→     meninggalkan NOL elemen, apa pun yang terjadi pada peta/keadaan gestur
+   852→     (terpantau sekali elemen yatim lolos sapuan berbasis map saat balapan
+   853→     dgn respons connect yang datang belakangan) */
+   854→  [...wireLayer.querySelectorAll('.wire,.wire-preview')].forEach(g=>g.remove());
+   855→  [...previewLayer.children].forEach(g=>g.remove()); /* isi saja — layer tetap */
+   856→  wires.clear();gates.clear();
+   857→  selected=null;renderInspector();
+   858→  refreshStats();updateEmptyHint();fitView();
+   859→  histCommit();
+   860→  send('clear',{});
+   861→}
+   862→/* bangun ulang seluruh kanvas dari graph milik server (restore / preset) */
+   863→function rebuildAll(g,fit){
+   864→  /* CATATAN: tanpa clearTimeline — pemanggil (send) yang memutuskan
+   865→     timeline aktif; event lama tetap aman karena id server sama. */
+   866→  [...wires.values()].forEach(w=>{if(w.el)w.el.g.remove();});
+   867→  [...gates.values()].forEach(n=>n.el.remove());
+   868→  wires.clear();gates.clear();
+   869→  selected=null;
+   870→  (g.nodes||[]).forEach(nd=>{if(TYPES[nd.type])buildNode(nd);});
+   871→  (g.wires||[]).forEach(wd=>{
+   872→    const from=gates.get(wd.from),to=gates.get(wd.to);
+   873→    if(!from||!to)return;
+   874→    if(wd.toPin<0||wd.toPin>=to.inWires.length||to.inWires[wd.toPin])return;
+   875→    const w={id:wd.id,from:wd.from,to:wd.to,toPin:wd.toPin,value:wd.value||0,el:null};
+   876→    wires.set(w.id,w);from.outWires.push(w);to.inWires[wd.toPin]=w;
+   877→    to.pinEls[wd.toPin].classList.remove('empty');
+   878→    buildWireEl(w);positionWire(w);applyWireVisual(w);
+   879→  });
+   880→  renderInspector();
+   881→  refreshStats();updateEmptyHint();
+   882→  if(!hist.restoring)histCommit(); /* keadaan awal & muat preset ikut masuk riwayat */
+   883→  if(fit!==false)fitView();
+   884→}
+   885→
+   886→/* ---------- undo / redo: riwayat cuplikan rangkaian ----------
+   887→   Setiap mutasi (taruh, hapus, sambung, putus, rewire, invert,
+   888→   pindah, preset, bersihkan) disimpan sebagai cuplikan graph;
+   889→   undo/redo mengirim set_graph ke server agar mesin simulasi
+   890→   dan autosave SQLite tetap konsisten. Toggle saklar sengaja
+   891→   tidak masuk riwayat (itu aksi "menjalankan", bukan merangkai). */
+   892→const zoomCtrlEl=document.getElementById('zoomCtrl');
+   893→const hist={stack:[],idx:-1,max:80,restoring:false};
+   894→function snapGraph(){
+   895→  return JSON.stringify({
+   896→    nodes:[...gates.values()].map(n=>({id:n.id,type:n.type,label:n.label,
+   897→      x:Math.round(n.x),y:Math.round(n.y),on:!!n.on,out:n.out||0,
+   898→      inVals:n.inVals.slice(),delay:n.delay||85,freq:n.freq,duty:n.duty})),
+   899→    wires:[...wires.values()].map(w=>({id:w.id,from:w.from,to:w.to,toPin:w.toPin,value:w.value||0}))
+   900→  });
+   901→}
+   902→function histCommit(){
+   903→  if(hist.restoring)return;
+   904→  const s=snapGraph();
+   905→  if(hist.stack[hist.idx]===s)return;
+   906→  hist.stack=hist.stack.slice(0,hist.idx+1);
+   907→  hist.stack.push(s);
+   908→  if(hist.stack.length>hist.max)hist.stack.shift();
+   909→  hist.idx=hist.stack.length-1;
+   910→  updateUndoUI();
+   911→}
+   912→function histApply(s){
+   913→  const g=JSON.parse(s);
+   914→  hist.restoring=true;
+   915→  send('set_graph',{graph:g}).then(()=>{hist.restoring=false;}).catch(()=>{hist.restoring=false;});
+   916→  clearTimeline();cancelGestures();
+   917→  rebuildAll(g,false);
+   918→  /* pastikan hasil pemulihan tampak: bila seluruh konten di luar pandangan → fit */
+   919→  if(gates.size){
+   920→    let minx=1e9,miny=1e9,maxx=-1e9,maxy=-1e9;
+   921→    for(const n of gates.values()){
+   922→      const gg=nodeGeom(n.type);
+   923→      minx=Math.min(minx,n.x);miny=Math.min(miny,n.y);
+   924→      maxx=Math.max(maxx,n.x+gg.w);maxy=Math.max(maxy,n.y+gg.h+22);
+   925→    }
+   926→    const vx0=-view.x/view.k,vy0=-view.y/view.k;
+   927→    const visible=maxx>vx0&&minx<vx0+worldW()&&maxy>vy0&&miny<vy0+worldH();
+   928→    if(!visible)fitView();
+   929→  }else fitView();
+   930→  updateUndoUI();
+   931→}
+   932→function undo(){
+   933→  if(hist.idx<=0){toast('Tidak ada langkah untuk di-urungkan');return;}
+   934→  hist.idx--;histApply(hist.stack[hist.idx]);
+   935→}
+   936→function redo(){
+   937→  if(hist.idx>=hist.stack.length-1){toast('Tidak ada langkah untuk di-ulangi');return;}
+   938→  hist.idx++;histApply(hist.stack[hist.idx]);
+   939→}
+   940→function updateUndoUI(){
+   941→  const u=document.getElementById('uUndo'),r=document.getElementById('uRedo');
+   942→  if(u)u.disabled=hist.idx<=0;
+   943→  if(r)r.disabled=hist.idx>=hist.stack.length-1;
+   944→}
+   945→document.getElementById('uUndo').addEventListener('click',undo);
+   946→document.getElementById('uRedo').addEventListener('click',redo);
+   947→/* ---------- angkat ikon kontrol di mobile saat sheet INSTRUKSI terbuka ----------
+   948→   Sheet menutupi pojok kanan-bawah; klaster zoom/undo-redo naik ke atas sheet
+   949→   dan turun kembali saat sheet ditutup. */
+   950→function syncCtrlLift(){
+   951→  if(!mobileMode()||!insp.classList.contains('open')){zoomCtrlEl.style.transform='';return;}
+   952→  const wr=wrap.getBoundingClientRect();
+   953→  /* pakai kotak LAYOUT (offsetTop/offsetHeight) — tak terpengaruh animasi transform.
+   954→     Target: dasar klaster 10px di atas PUNCAK sheet. */
+   955→  const par=insp.offsetParent||document.body;
+   956→  const sheetTop=par.getBoundingClientRect().top+insp.offsetTop;
+   957→  const zcBottom=wr.top+zoomCtrlEl.offsetTop+zoomCtrlEl.offsetHeight; /* dasar klaster (viewport, layout) */
+   958→  const lift=Math.max(0,zcBottom-sheetTop+10);
+   959→  zoomCtrlEl.style.transform=lift>0?`translateY(${-lift}px)`:'';
+   960→}
+   961→
+   962→/* ---------- palette komponen + penggulung ---------- */
+   963→const palScroller=document.getElementById('palScroller');
+   964→const palPrev=document.getElementById('palPrev');
+   965→const palNext=document.getElementById('palNext');
+   966→const palProg=document.getElementById('palProg');
+   967→const palProgBar=document.getElementById('palProgBar');
+   968→const ORDER=['SWITCH','PULSE','AND','OR','NOT','XOR','XNOR','NAND','NOR','LAMP'];
+   969→
+   970→function palMax(){return mobileMode()?palScroller.scrollWidth-palScroller.clientWidth:palScroller.scrollHeight-palScroller.clientHeight;}
+   971→function palPos(){return mobileMode()?palScroller.scrollLeft:palScroller.scrollTop;}
+   972→function palSet(v){if(mobileMode())palScroller.scrollLeft=v;else palScroller.scrollTop=v;}
+   973→function palScrollBy(dv){
+   974→  try{
+   975→    if(mobileMode())palScroller.scrollBy({left:dv,behavior:'smooth'});
+   976→    else palScroller.scrollBy({top:dv,behavior:'smooth'});
+   977→  }catch(_){
+   978→    if(mobileMode())palScroller.scrollLeft+=dv;else palScroller.scrollTop+=dv;
+   979→  }
+   980→}
+   981→function updatePalScrollUI(){
+   982→  const max=palMax(), pos=palPos();
+   983→  const has=max>4;
+   984→  palPrev.classList.toggle('vis',has&&pos>4);
+   985→  palNext.classList.toggle('vis',has&&pos<max-4);
+   986→  if(!mobileMode()){palProg.style.visibility='hidden';return;}
+   987→  palProg.style.visibility=has?'visible':'hidden';
+   988→  if(has){
+   989→    const trackW=palProg.clientWidth||1;
+   990→    const bw=Math.max(28,trackW*palScroller.clientWidth/Math.max(1,palScroller.scrollWidth));
+   991→    palProgBar.style.width=bw+'px';
+   992→    palProgBar.style.transform=`translateX(${(pos/max)*(trackW-bw)}px)`;
+   993→  }
+   994→}
+   995→palScroller.addEventListener('scroll',updatePalScrollUI,{passive:true});
+   996→palScroller.addEventListener('wheel',e=>{
+   997→  if(mobileMode()&&Math.abs(e.deltaY)>Math.abs(e.deltaX)){
+   998→    e.preventDefault();palScroller.scrollLeft+=e.deltaY;
+   999→  }
+  1000→},{passive:false});
+  1001→palPrev.addEventListener('click',()=>palScrollBy(-palScroller.clientWidth*0.65));
+  1002→palNext.addEventListener('click',()=>palScrollBy(palScroller.clientWidth*0.65));
+  1003→
+  1004→function miniSymbol(type){
+  1005→  if(type==='SWITCH')return `<svg viewBox="-3 -2 64 58" class="msvg"><rect class="mb" x="0" y="0" width="46" height="52" rx="3"/><line class="mt" x1="17" y1="12" x2="17" y2="40"/><circle class="mk" cx="17" cy="14" r="7.5"/><text class="ml" x="34" y="19">1</text><text class="ml" x="34" y="45">0</text><line class="mb2" x1="46" y1="26" x2="56" y2="26"/></svg>`;
+  1006→  if(type==='PULSE')return `<svg viewBox="-3 -2 64 58" class="msvg"><rect class="mb" x="0" y="0" width="46" height="52" rx="3"/><path class="mw" d="M8 34 h6 V18 h7 v16 h7 V18 h7 v16 h3"/><text class="ml" x="23" y="47" font-size="10">Hz</text><line class="mb2" x1="46" y1="26" x2="56" y2="26"/></svg>`;
+  1007→  if(type==='LAMP')return `<svg viewBox="-4 2 50 34" class="msvg"><line class="mb2" x1="0" y1="18" x2="8" y2="18"/><circle class="mc" cx="21" cy="18" r="12.5"/><line class="mx" x1="14.7" y1="11.7" x2="27.3" y2="24.3"/><line class="mx" x1="14.7" y1="24.3" x2="27.3" y2="11.7"/></svg>`;
+  1008→  const s=SYM[type];
+  1009→  return `<svg viewBox="-13 -5 88 72" class="msvg">
+  1010→    ${s.extra?`<path class="mbody" fill="none" d="${s.extra}"/>`:''}
+  1011→    <path class="mbody" d="${s.body}"/>
+  1012→    ${s.bubble?`<circle class="mbody" cx="${s.bubble[0]}" cy="${s.bubble[1]}" r="5"/>`:''}
+  1013→  </svg>`;
+  1014→}
+  1015→function buildPalette(){
+  1016→  const list=document.getElementById('palList');
+  1017→  ORDER.forEach(t=>{
+  1018→    const d=document.createElement('div');
+  1019→    d.className='pal-item';
+  1020→    d.innerHTML=`<span class="pal-sym">${miniSymbol(t)}</span><span class="pal-name">${TYPES[t].name}</span>`;
+  1021→    d.addEventListener('pointerdown',e=>palItemDown(e,t,d));
+  1022→    list.appendChild(d);
+  1023→  });
+  1024→}
+  1025→
+  1026→/* mesin gestur palette: mouse = seret langsung; sentuh =
+  1027→   usap menggulir, tekan lama / tarik di ujung = angkat, ketuk = taruh */
+  1028→let palAct=null, ghost=null;
+  1029→function makeGhost(type){
+  1030→  removeGhost();
+  1031→  ghost=document.createElement('div');
+  1032→  ghost.className='drag-ghost';
+  1033→  ghost.innerHTML=`<span class="pal-sym">${miniSymbol(type)}</span><span class="g-name">${TYPES[type].name}</span>`;
+  1034→  document.body.appendChild(ghost);
+  1035→}
+  1036→function removeGhost(){if(ghost){ghost.remove();ghost=null;}}
+  1037→function moveGhost(x,y){if(ghost){ghost.style.left=x+'px';ghost.style.top=y+'px';}}
+  1038→function palItemDown(e,t,item){
+  1039→  e.preventDefault();
+  1040→  if(e.pointerType==='mouse'){
+  1041→    if(e.button!==0)return;
+  1042→    item.classList.add('press');
+  1043→    palAct={kind:'mouse',type:t,pid:e.pointerId,sx:e.clientX,sy:e.clientY,moved:false,ghostOn:false,el:item};
+  1044→    return;
+  1045→  }
+  1046→  item.classList.add('press');
+  1047→  palAct={kind:'touch',type:t,pid:e.pointerId,sx:e.clientX,sy:e.clientY,lx:e.clientX,ly:e.clientY,
+  1048→    scroll0:palPos(),axis:mobileMode()?'x':'y',mode:'pending',moved:false,ghostOn:false,el:item,
+  1049→    timer:setTimeout(()=>{
+  1050→      if(palAct&&palAct.mode==='pending')palPickup(palAct.lx,palAct.ly);
+  1051→    },380)};
+  1052→}
+  1053→function palPickup(x,y){
+  1054→  const a=palAct;if(!a)return;
+  1055→  clearTimeout(a.timer);a.timer=null;
+  1056→  a.mode='drag';a.ghostOn=true;
+  1057→  if(navigator.vibrate){try{navigator.vibrate(14);}catch(_){}}
+  1058→  makeGhost(a.type);moveGhost(x,y);
+  1059→}
+  1060→function palItemMove(e){
+  1061→  const a=palAct;
+  1062→  if(!a||a.pid!==e.pointerId)return;
+  1063→  a.lx=e.clientX;a.ly=e.clientY;
+  1064→  const dx=e.clientX-a.sx, dy=e.clientY-a.sy;
+  1065→  if(a.kind==='mouse'){
+  1066→    if(!a.moved&&Math.hypot(dx,dy)>6){a.moved=true;a.ghostOn=true;makeGhost(a.type);}
+  1067→    if(a.ghostOn)moveGhost(e.clientX,e.clientY);
+  1068→    return;
+  1069→  }
+  1070→  if(a.mode==='pending'){
+  1071→    if(Math.hypot(dx,dy)>7){
+  1072→      const along=a.axis==='x'?Math.abs(dx):Math.abs(dy);
+  1073→      const cross=a.axis==='x'?Math.abs(dy):Math.abs(dx);
+  1074→      if(along>=cross){
+  1075→        a.mode='scroll';clearTimeout(a.timer);a.timer=null;
+  1076→      }else{palPickup(e.clientX,e.clientY);return;} /* tarik melintang = langsung angkat komponen (tanpa harus tahan dulu) */
+  1077→    }else return;
+  1078→  }
+  1079→  if(a.mode==='scroll'){
+  1080→    const delta=a.axis==='x'?dx:dy;
+  1081→    const max=palMax();
+  1082→    const target=a.scroll0-delta;
+  1083→    const over=target<0?-target:(target>max?target-max:0);
+  1084→    if(over>30){palPickup(e.clientX,e.clientY);return;}
+  1085→    palSet(clamp(target,0,Math.max(0,max)));
+  1086→    return;
+  1087→  }
+  1088→  if(a.mode==='drag')moveGhost(e.clientX,e.clientY);
+  1089→}
+  1090→function palItemUp(e){
+  1091→  const a=palAct;
+  1092→  /* PERBAIKAN v1.3.2: syarat tadinya tautologi (a.pid===pid || a.pid!==pid)
+  1093→     sehingga fungsi selalu keluar awal dan komponen tak pernah ditaruh */
+  1094→  if(!a||a.pid!==e.pointerId)return;
+  1095→  clearTimeout(a.timer);
+  1096→  a.el.classList.remove('press');
+  1097→  palAct=null;
+  1098→  if(a.ghostOn){
+  1099→    removeGhost();
+  1100→    if(isOverCanvas(e.clientX,e.clientY))placeFromPalette(a.type,e.clientX,e.clientY);
+  1101→    return;
+  1102→  }
+  1103→  if(!a.moved&&a.mode!=='scroll')placeFromPalette(a.type,null,null);  // ketukan singkat → taruh di tengah
+  1104→}
+  1105→function cancelPalAct(){
+  1106→  if(!palAct)return;
+  1107→  clearTimeout(palAct.timer);
+  1108→  palAct.el.classList.remove('press');
+  1109→  palAct=null;removeGhost();
+  1110→}
+  1111→function isOverCanvas(x,y){
+  1112→  const r=wrap.getBoundingClientRect();
+  1113→  return x>r.left&&x<r.right&&y>r.top&&y<r.bottom;
+  1114→}
+  1115→function placeFromPalette(type,cx,cy){
+  1116→  const g=nodeGeom(type);
+  1117→  let p;
+  1118→  if(cx==null){
+  1119→    const c=worldCenter();
+  1120→    p={x:c.x-30+Math.random()*60,y:c.y-25+Math.random()*50};
+  1121→  }else p=toWorld(cx,cy);
+  1122→  /* kanvas tak terbatas: taruh persis di titik jatuh/ketuk (selalu terlihat) */
+  1123→  addGate(type,p.x-g.w/2,p.y-g.h/2).then(nd=>{if(nd)select(nd,{silent:true});});
+  1124→}
+  1125→
+  1126→/* ---------- inspektur & tabel kebenaran ---------- */
+  1127→const insBody=document.getElementById('insBody');
+  1128→const insp=document.getElementById('inspector');
+  1129→const sheetTitle=document.getElementById('sheetTitle');
+  1130→function openSheet(){insp.style.transform='';insp.classList.add('open');syncInsExpand();syncCtrlLift();}
+  1131→function closeSheet(){insp.classList.remove('open');syncInsExpand();syncCtrlLift();}
+  1132→/* mobile: tarik pegangan ("-") di sheet-bar ke bawah untuk mengecilkan sheet —
+  1133→   menggantikan tombol ✕ (disembunyikan di mobile sesuai permintaan).
+  1134→   Lepas di atas ambang → sheet turun & menutup; kurang dari itu → memantul kembali. */
+  1135→(function(){
+  1136→  const bar=insp.querySelector('.sheet-bar');
+  1137→  if(!bar)return;
+  1138→  let drag=null;
+  1139→  bar.addEventListener('pointerdown',e=>{
+  1140→    if(!mobileMode()||!insp.classList.contains('open'))return;
+  1141→    drag={id:e.pointerId,y0:e.clientY,dy:0};
+  1142→    try{bar.setPointerCapture(e.pointerId);}catch(_){/* abaikan */}
+  1143→  });
+  1144→  bar.addEventListener('pointermove',e=>{
+  1145→    if(!drag||e.pointerId!==drag.id)return;
+  1146→    drag.dy=Math.max(0,e.clientY-drag.y0); /* hanya ke bawah */
+  1147→    if(drag.dy>0){insp.style.transition='none';insp.style.transform=`translateY(${drag.dy}px)`;}
+  1148→  });
+  1149→  function endDrag(e){
+  1150→    if(!drag||e.pointerId!==drag.id)return;
+  1151→    const dy=drag.dy;drag=null;
+  1152→    insp.style.transition='';
+  1153→    if(dy>72||dy>insp.offsetHeight*0.25){
+  1154→      closeSheet(); /* animasi lanjut dari posisi jari ke bawah layar */
+  1155→      setTimeout(()=>{if(!insp.classList.contains('open'))insp.style.transform='';},300);
+  1156→    }else insp.style.transform=''; /* pantul kembali ke posisi terbuka */
+  1157→  }
+  1158→  bar.addEventListener('pointerup',endDrag);
+  1159→  bar.addEventListener('pointercancel',endDrag);
+  1160→})();
+  1161→function syncInsExpand(){
+  1162→  const show=mobileMode()?(!insp.classList.contains('open')&&!insp.classList.contains('collapsed'))
+  1163→                         :insp.classList.contains('collapsed');
+  1164→  document.getElementById('insExpand').style.display=show?'flex':'none';
+  1165→}
+  1166→document.getElementById('sheetClose').addEventListener('click',closeSheet);
+  1167→document.getElementById('insToggle').addEventListener('click',function(){
+  1168→  const c=insp.classList.toggle('collapsed');
+  1169→  this.setAttribute('aria-expanded',String(!c));
+  1170→  if(c&&mobileMode())closeSheet();
+  1171→  syncInsExpand();
+  1172→  setTimeout(layoutChrome,60);
+  1173→});
+  1174→document.getElementById('insExpand').addEventListener('click',()=>{
+  1175→  insp.classList.remove('collapsed');
+  1176→  document.getElementById('insToggle').setAttribute('aria-expanded','true');
+  1177→  setTimeout(layoutChrome,60);
+  1178→  if(mobileMode())openSheet();else syncInsExpand();
+  1179→});
+  1180→const IC_TRASH='<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg>';
+  1181→const GUIDE_HTML=`
+  1182→<div class="guide">
+  1183→  <div class="g-title">CARA PAKAI</div>
+  1184→  <ol>
+  1185→    <li><span class="no">01</span><span><b>Tarik</b> komponen dari panel ke kanvas — atau <b>ketuk</b> untuk menaruh di tengah.</span></li>
+  1186→    <li><span class="no">02</span><span><b>Tarik garis</b> antar pin untuk menyambung.</span></li>
+  1187→    <li><span class="no">03</span><span><b>Klik saklar</b> untuk mengirim sinyal 1.</span></li>
+  1188→    <li><span class="no">04</span><span><b>Klik kanan / tekan lama</b> untuk menu: hapus · invert · <b>PROPERTIES</b> (khusus PULSE).</span></li>
+  1189→    <li><span class="no">05</span><span><b>Klik gerbang</b> untuk tabel kebenaran.</span></li>
+  1190→    <li><span class="no">06</span><span><b>Scroll / cubit</b> untuk zoom — seret area kosong untuk menggeser kanvas.</span></li>
+  1191→    <li><span class="no">07</span><span><b>Muat contoh</b> dari menu CONTOH untuk mulai cepat. Rangkaian tersimpan otomatis.</span></li>
+  1192→    <li><span class="no">08</span><span><b>Salah taruh / salah sambung?</b> Tekan tombol <b>↶ ↷</b> di kanan bawah — urungkan & ulangi langkah (desktop: Ctrl+Z / Ctrl+Y).</span></li>
+  1193→    <li><span class="no">09</span><span><b>PULSE</b> membangkitkan denyut 0↔1 sendiri — atur <b>frekuensi &amp; duty cycle</b>-nya lewat menu klik kanan / tekan lama → <b>PROPERTIES</b> (dialog dua slider).</span></li>
+  1194→  </ol>
+  1195→</div>`;
+  1196→function renderInspector(){
+  1197→  /* ikon ‹ INSTRUKSI selalu disinkronkan (bug 2m: dulu ikon hanya ikut
+  1198→     disetel lewat closeSheet saat init — setelah auto-close dihapus,
+  1199→     chip tidak pernah muncul di mobile saat load fresh). */
+  1200→  syncInsExpand();
+  1201→  sheetTitle.textContent=selected?`INSTRUKSI — ${TYPES[selected.type].name}`:'INSTRUKSI';
+  1202→  if(!selected){
+  1203→    insBody.innerHTML=GUIDE_HTML;
+  1204→    /* mobile: sheet TIDAK menutup sendiri saat kanvas kosong ditekan (deselect) —
+  1205→       isi sheet cukup kembali ke panduan CARA PAKAI. Menutup sheet: tarik
+  1206→       pegangan ("-") di sheet-bar ke bawah, atau chip ‹ INSTRUKSI. */
+  1207→    return;
+  1208→  }
+  1209→  const t=selected.type;
+  1210→  let html=`<div class="ins-head"><span class="ins-type">${TYPES[t].name}${selected.label!==TYPES[t].name?` · ${selected.label}`:''}</span><button class="btn btn-sm" id="insDel">${IC_TRASH}<span>HAPUS</span></button></div>`;
+  1211→  if(t==='SWITCH'){
+  1212→    html+=`<div class="ins-sec">
+  1213→      <div class="ins-row"><span>STATUS</span><b id="swStat" class="${selected.on?'lit':''}">${selected.on?'1 (ON)':'0 (OFF)'}</b></div>
+  1214→      <button class="btn wide" id="insTgl">ALIH SAKLAR</button>
+  1215→      <p class="ins-note" style="margin-top:10px">Klik saklarnya langsung di kanvas juga bisa — satu ketukan berarti satu alihan. Menu tekan lama juga punya pilihan INVERT.</p>
+  1216→    </div>`;
+  1217→  }else if(t==='PULSE'){
+  1218→    /* slider dipindah ke dialog PROPERTIES (menu klik kanan / tekan lama) —
+  1219→       panel ini hanya menampilkan BESARNYA nilai frekuensi & duty cycle. */
+  1220→    html+=`<div class="ins-sec">
+  1221→      <div class="ins-row"><span>FREKUENSI</span><b id="puHz" class="lit">${fmtHz(selected.freq||2)}</b></div>
+  1222→      <div class="ins-row"><span>DUTY CYCLE</span><b id="puDuty" class="lit">${fmtDuty(selected.duty!=null?selected.duty:50)}</b></div>
+  1223→      <div class="ins-row"><span>KELUARAN</span><b id="puOut">${selected.out===1?'1 (TINGGI)':'0 (RENDAH)'}</b></div>
+  1224→      <p class="ins-note" style="margin-top:10px">Keluaran otomatis bergantian 0↔1. Atur <b>frekuensi &amp; duty cycle</b> lewat menu <b>klik kanan / tekan lama → PROPERTIES</b> (dialog dua slider).</p>
+  1225→    </div>`;
+  1226→  }else if(t==='LAMP'){
+  1227→    const v=selected.inVals[0];
+  1228→    html+=`<div class="ins-sec">
+  1229→      <div class="ins-row"><span>KEADAAN</span><b id="lampStat" class="${v?'lit':''}">${v?'MENYALA (1)':'PADAM (0)'}</b></div>
+  1230→      <p class="ins-note">Lampu menyala kuning — inti membara, halo cahaya berdenyut, dan jari-jari sinar berkedip — ketika pin masukannya menerima sinyal 1.</p>
+  1231→    </div>`;
+  1232→  }else{
+  1233→    const n=TYPES[t].inputs;
+  1234→    let head='';for(let i=0;i<n;i++)head+=`<th>${String.fromCharCode(65+i)}</th>`;
+  1235→    html+=`<div class="ins-eq">${META.eq[t]||''}</div><table class="truth"><thead><tr>${head}<th>Q</th></tr></thead><tbody>`;
+  1236→    (META.truth[t]||[]).forEach(row=>{ /* baris tabel kebenaran dihitung SERVER */
+  1237→      const bits=row.slice(0,n),out=row[n];
+  1238→      const act=bits.every((b,k)=>b===selected.inVals[k])?' class="act"':'';
+  1239→      html+=`<tr data-bits="${bits}"${act}>${bits.map(b=>`<td>${b}</td>`).join('')}<td class="out">${out}</td></tr>`;
+  1240→    });
+  1241→    html+=`</tbody></table><p class="ins-note">Baris bertanda mengikuti masukan aktif saat ini — klik saklar dan lihat barisnya berpindah.</p>`;
+  1242→  }
+  1243→  insBody.innerHTML=html;
+  1244→  document.getElementById('insDel').addEventListener('click',()=>deleteNode(selected));
+  1245→  const tg=document.getElementById('insTgl');
+  1246→  if(tg)tg.addEventListener('click',()=>toggleSwitch(selected));
+  1247→  syncCtrlLift(); /* tinggi sheet bisa berubah — posisi ikon kontrol disesuaikan */
+  1248→}
+  1249→function refreshInspectorLive(){
+  1250→  if(!selected)return;
+  1251→  if(selected.type==='LAMP'){
+  1252→    const s=insBody.querySelector('#lampStat');
+  1253→    if(s){const v=selected.inVals[0];s.textContent=v?'MENYALA (1)':'PADAM (0)';s.classList.toggle('lit',v===1);}
+  1254→    return;
+  1255→  }
+  1256→  if(selected.type==='SWITCH'){
+  1257→    const s=insBody.querySelector('#swStat');
+  1258→    if(s){s.textContent=selected.on?'1 (ON)':'0 (OFF)';s.classList.toggle('lit',selected.on);}
+  1259→    return;
+  1260→  }
+  1261→  if(selected.type==='PULSE'){
+  1262→    const s=insBody.querySelector('#puOut');
+  1263→    if(s){s.textContent=selected.out===1?'1 (TINGGI)':'0 (RENDAH)';s.classList.toggle('lit',selected.out===1);}
+  1264→    return;
+  1265→  }
+  1266→  insBody.querySelectorAll('tr[data-bits]').forEach(tr=>{
+  1267→    const bits=tr.dataset.bits.split(',').map(Number);
+  1268→    tr.classList.toggle('act',bits.every((b,i)=>b===selected.inVals[i]));
+  1269→  });
+  1270→}
+  1271→
+  1272→/* ---------- preset contoh (dibangun oleh server) ---------- */
+  1273→function loadPreset(key){
+  1274→  send('load_preset',{key}).then(res=>{
+  1275→    if(!res.graph)return;
+  1276→    /* CATATAN: jangan clearTimeline di sini — playTimeline (di send)
+  1277→       baru saja menjadwalkan event & tick lanjutan; menghapusnya
+  1278→       justru mematikan osilator. */
+  1279→    rebuildAll(res.graph);
+  1280→    const p=(META.presets&&META.presets[key])||{name:key};
+  1281→    const note=key==='sr'?' — klik saklar S untuk mencoba ingatan rangkaian.'
+  1282→      :key==='osc'?' — pulsa akan berdenyut sendiri.':' — klik saklarnya.';
+  1283→    toast(`Contoh "${p.name}" dimuat${note}`);
+  1284→  });
+  1285→}
+  1286→
+  1287→/* ---------- UI kecil: status, toast, tombol ---------- */
+  1288→const statCounts=document.getElementById('statCounts');
+  1289→const chipCounts=document.getElementById('chipCounts');
+  1290→const statDelay=document.getElementById('statDelay');
+  1291→const toastEl=document.getElementById('toast');
+  1292→let toastT=null;
+  1293→function toast(msg){
+  1294→  toastEl.textContent=msg;
+  1295→  toastEl.classList.add('show');
+  1296→  clearTimeout(toastT);
+  1297→  toastT=setTimeout(()=>toastEl.classList.remove('show'),2400);
+  1298→}
+  1299→function refreshStats(){
+  1300→  const s=`GERBANG ${pad(gates.size)} · KABEL ${pad(wires.size)}`;
+  1301→  statCounts.textContent=s;chipCounts.textContent=s;
+  1302→}
+  1303→function updateEmptyHint(){hintG.style.display=gates.size?'none':'block';}
+  1304→
+  1305→document.querySelectorAll('.seg button').forEach(b=>{
+  1306→  b.addEventListener('click',()=>{
+  1307→    document.querySelectorAll('.seg button').forEach(x=>x.classList.remove('act'));
+  1308→    b.classList.add('act');
+  1309→    speedF=parseFloat(b.dataset.f);
+  1310→    document.documentElement.style.setProperty('--flowd',(0.5*speedF).toFixed(2)+'s');
+  1311→    statDelay.textContent=`DELAY ~${Math.round(85*speedF)}MS`;
+  1312→  });
+  1313→});
+  1314→document.getElementById('presetSel').addEventListener('change',e=>{
+  1315→  const v=e.target.value;e.target.value='';
+  1316→  if(v)loadPreset(v);
+  1317→});
+  1318→const clearBtn=document.getElementById('clearBtn');
+  1319→let armT=null;
+  1320→clearBtn.addEventListener('click',()=>{
+  1321→  const lab=clearBtn.querySelector('span');
+  1322→  if(armT){
+  1323→    clearTimeout(armT);armT=null;
+  1324→    clearBtn.classList.remove('armed');lab.textContent='BERSIHKAN';
+  1325→    clearAll();toast('Kanvas dibersihkan');
+  1326→  }else{
+  1327→    clearBtn.classList.add('armed');lab.textContent='YAKIN?';
+  1328→    armT=setTimeout(()=>{armT=null;clearBtn.classList.remove('armed');lab.textContent='BERSIHKAN';},2200);
+  1329→  }
+  1330→});
+  1331→document.addEventListener('keydown',e=>{
+  1332→  if(/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName))return;
+  1333→  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&!e.shiftKey){e.preventDefault();undo();return;}
+  1334→  if((e.ctrlKey||e.metaKey)&&(e.key.toLowerCase()==='y'||(e.shiftKey&&e.key.toLowerCase()==='z'))){e.preventDefault();redo();return;}
+  1335→  if(e.key==='Delete'||e.key==='Backspace'){if(selected)deleteNode(selected);}
+  1336→  if(e.key==='Escape'){closeMenu();cancelPalAct();cancelGestures();clearSelection();}
+  1337→});
+  1338→window.addEventListener('resize',()=>{layoutChrome();closeMenu();updatePalScrollUI();syncInsExpand();syncCtrlLift();});
+  1339→
+  1340→/* ---------- mulai ---------- */
+  1341→buildPalette();
+  1342→applyView();
+  1343→layoutChrome();
+  1344→renderInspector();
+  1345→refreshStats();
+  1346→updatePalScrollUI();
+  1347→requestAnimationFrame(updatePalScrollUI);
+  1348→/* bila graph pemulihan memuat osilator PULSE, mulai rantai tick agar
+  1349→   denyut langsung dianimasikan (respons /api/session tidak membawa timeline) */
+  1350→function kickClock(){
+  1351→  if([...gates.values()].some(n=>n.type==='PULSE')){
+  1352→    post('/api/tick',{circuit:CID}).then(res=>{
+  1353→      if(res.horizon)HORIZON=res.horizon;
+  1354→      LAST_MORE=!!res.hasMore;
+  1355→      playTimeline(res.events||[]);
+  1356→    }).catch(()=>{});
+  1357→  }
+  1358→}
+  1359→/* sesi: pulihkan rangkaian terakhir dari server (SQLite) */
+  1360→(async()=>{
+  1361→  try{
+  1362→    const s=await post('/api/session',{circuit:localStorage.getItem(CID_KEY)||null});
+  1363→    CID=s.circuitId;
+  1364→    try{localStorage.setItem(CID_KEY,CID);}catch(_){/* abaikan */}
+  1365→    if(s.meta)META=Object.assign(META,s.meta);
+  1366→    const hasG=s.graph&&s.graph.nodes&&s.graph.nodes.length;
+  1367→    rebuildAll(s.graph||{nodes:[],wires:[]},!!hasG);
+  1368→    if(hasG)kickClock();
+  1369→    if(hasG)setTimeout(()=>toast('Rangkaian terakhir dipulihkan dari server (SQLite).'),900);
+  1370→  }catch(err){
+  1371→    toast('Tidak dapat menghubungi server simulasi Python — '+err.message);
+  1372→  }
+  1373→  setTimeout(()=>toast('Selamat datang di LogicaLo fullstack — mesin simulasi kini berjalan di server Python; kirim sinyal 1 dan lihat pulsa merambat.'),400);
+  1374→})();
+  1375→
