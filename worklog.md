@@ -523,3 +523,28 @@ Work Log:
 
 Stage Summary:
 - Simpanan rangkaian kini 100% di browser masing-masing pengunjung (localStorage `logiclab_graph_v1`, autosave ≤1,2 dtk + saat tab ditutup). Server stateless (tidak menulis DB apa pun) → publish aman di hosting serverless read-only. Perangkat baru tetap mewarisi contoh rangkaian terakhir dari DB warisan SEKALI (bisa dilepas dengan menghapus jalur importLatest bila user tak mau). BERSIHKAN tersimpan sebagai graph kosong. Ritme PULSE tak tersentuh (249,4–250,1ms). Tinggal user publish ulang → https://logicalo.space-z.ai/ langsung lab tanpa XTransformPort.
+
+---
+Task ID: 5
+Agent: Z.ai Code (main)
+Task: Permintaan user — "awal buka canvas kosong saja, jangan rangkaian dipulihkan dari server... kan kita sudah sepakatan save via browser masing-masing bukan ambil dari server." Hapus SISA jalur restore server: (1) warisan contoh terakhir via /api/saves+/api/graph untuk perangkat baru (importLatest), (2) restore graph lama via CID yang tersimpan di localStorage (s.graph).
+
+Work Log:
+- public/lab.html, 5 suntingan:
+  1) Hapus importLatest() (fetch /api/saves → /api/graph → tulis ke localStorage perangkat baru) beserta konstanta IMP_KEY.
+  2) Startup session: post('/api/session',{}) SELALU sesi baru kosong; buang s.graph (srvG) sepenuhnya; g=localGraph() — null = mulai KOSONG; set_graph hanya bila hasG (dorong graph browser ke mesin server agar osilator langsung berdenyut).
+  3) CID sesi tak lagi ditulis ke localStorage (CID_KEY dihapus total; res.circuitId hanya masuk variabel memori) → tiap buka halaman = sesi server baru kosong; tidak ada lagi skenario "localStorage kosong tapi sesi server memuat graph lama" (hantu).
+  4) Komentar blok sesi diperbarui: server TIDAK menyimpan & TIDAK mengembalikan apa pun.
+  5) Watermark → v2.3 (penanda versi untuk verifikasi setelah publish).
+- Server: hapus src/app/api/graph/route.ts (mati setelah importLatest dihapus) + getCircuitGraph dari hub.ts; perbarui komentar hub.ts (stateless penuh). /api/saves dibiarkan (read-only, API parity).
+- Insiden proses: edit hub.ts sempat membuat duplikat getCircuitGraph (old_str/new_str kebalik) → 500 di :3000; keduanya dihapus; dev server stale menolak HMR → kill next dev + restart manual (./node_modules/.bin/next dev -p 3000, setsid) + keepalive.sh dinyalakan ulang; /api/session 200 kembali.
+- Verifikasi agent-browser (1280×800, via localhost:3000 iframe):
+  - Perangkat baru (storage local clear → reload): nodes=0 wires=0, graphKey awalnya null, cidKey null, NOL request ke /api/saves & /api/graph (hanya /api/session) — buka pertama = kanvas kosong ✓
+  - Catatan kecil (dibiarkan, tanpa efek perilaku): beberapa detik setelah muat, histCommit startup menandai dirty → autosave menulis graph KOSONG ke localStorage. Perilaku identik dengan tanpa key (keduanya → kanvas kosong); menyentuh logika hist/rebuild demi mencegahnya = risiko regresi undo tanpa manfaat user.
+  - Restore per perangkat masih utuh: drag SAKLAR dari palet (pointer sintetis; add_node async — hitung node SETELAH delay, bukan segera) → localStorage terisi 2 node → reload → 2 node pulih + toast "Rangkaian dipulihkan dari browser perangkat ini." ✓
+  - BERSIHKAN 2 langkah → nodes=0, LS={"nodes":[],"wires":[]} → reload → TETAP kosong, tanpa kebangkitan hantu ✓ (jebakan CLI: jeda antar perintah agent-browser memicu auto-disarm "YAKIN?" — dua klik cepat dalam satu eval berhasil).
+  - Watermark v2.3 tampil; console errors kosong; lint bersih; node --check script 65KB OK.
+- Artefak: upload/v-5-fresh-empty.png. File berubah: public/lab.html, src/lib/lab/hub.ts, (hapus) src/app/api/graph/route.ts.
+
+Stage Summary:
+- LogicaLo kini TANPA jejak restore server: buka pertama di perangkat mana pun = kanvas kosong; satu-satunya pemulihan adalah localStorage perangkat itu sendiri. Server stateless penuh (session selalu baru, CID tak pernah persisten, /api/graph dihapus). Kerjaan user tidak mungkin terlihat pengunjung lain — memenuhi keluhan "keliatan banget gw habis coba-coba ntar kalau dibuka orang". Perangkat yang SUDAH mewarisi rangkaian uji sebelum perubahan tetap menyimpan salinannya di browser masing-masing (per perangkat) → bersihkan manual lewat BERSIHKAN bila perlu. Tinggal publish ulang.

@@ -5,8 +5,9 @@
      selamat dari hot-reload modul di dev server.
    - Simpanan rangkaian kini berada di BROWSER (localStorage per
      perangkat, dikelola public/lab.html). Server stateless: Prisma
-     tidak lagi ditulis; DB hanya dibaca untuk warisan versi lama
-     (pulihkan lewat id lama, daftar simpanan, impor contoh) — aman
+     tidak lagi ditulis dan klien tidak pernah memulihkan rangkaian dari
+     server (buka pertama = kanvas kosong); DB hanya sisa bacaan API daftar
+     simpanan — aman
      untuk hosting serverless dengan berkas read-only.
    - Semua mutasi engine sinkron (tanpa await di tengah) → atomik per
      request di Node; `inflight` mendedup pemuatan DB bersamaan.
@@ -55,18 +56,6 @@ async function storeList(limit = 60): Promise<Array<{ id: string; name: string; 
 
 async function storeDelete(cid: string): Promise<void> {
   await db.labCircuit.deleteMany({ where: { id: cid } });
-}
-
-/** Graph tersimpan versi lama — untuk impor sekali ke perangkat baru. */
-export async function getCircuitGraph(
-  cid: string,
-): Promise<{ name: string; graph: unknown } | null> {
-  try {
-    return await storeLoad(cid);
-  } catch (e) {
-    console.error('[logic-lab] baca graph warisan gagal:', e);
-    return null;
-  }
 }
 
 /* ---------------- registry sesi (LRU memori) ---------------- */
@@ -155,8 +144,7 @@ export async function processTick(cidRaw: unknown): Promise<Record<string, unkno
 
 /** POST /api/session — buat/pulihkan sesi (+ metadata komponen).
  *  `circuit` kosong selalu memulai rangkaian BARU (server stateless);
- *  pemulihan pekerjaan menjadi tugas browser (localStorage per perangkat).
- *  id lama yang masih dikenal DB tetap dipulihkan demi kompatibilitas. */
+ *  pemulihan pekerjaan menjadi tugas browser (localStorage per perangkat). */
 export async function handleSession(cidRaw: unknown): Promise<Record<string, unknown>> {
   const cid = String(cidRaw || '');
   let c = cid ? await loadCircuit(cid) : null;
