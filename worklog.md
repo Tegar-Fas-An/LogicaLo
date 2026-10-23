@@ -382,3 +382,17 @@ Work Log:
 
 Stage Summary:
 - Ikon PULSE di panel komponen (dan ghost seretnya) kini sepenuhnya netral — tidak ada lagi oranye; simbol PULSE di kanvas tetap kekuningan saat bekerja. Satu perubahan CSS (.mw), nol dampak ke engine/simulasi.
+
+---
+Task ID: 2t
+Agent: Z.ai Code (main)
+Task: Permintaan pengguna — warna simbol PULSE di kanvas masih oranye PUCAT (--on-deep #A16207), beda dari kuning vivid saklar/kabel saat nyala (--on #EAB308). Samakan agar persis kuning yang sama dan tidak pucat.
+
+Work Log:
+- Akar warna: .pu-wave (gelombang simbol PULSE di kanvas) dan .pu-freq (label frekuensi) masih memakai var(--on-deep)=#A16207 (mustam gelap/oranye pucat), sementara saklar menyala (.node.on .sw-knobc), kabel aktif (.w-vis.on), pin aktif (.pin.on), dan sinar lampu semuanya var(--on)=#EAB308.
+- Edit static/index.html (satu blok CSS): .pu-wave stroke var(--on-deep) → var(--on) (kuning vivid, identik dgn saklar/kabel nyala); .pu-freq fill var(--on-deep) → var(--ink2) (netral, senada label komponen lain — .sw-lab juga --ink2) sehingga tak ada lagi sisa cokelat-oranye pada simbol; komentar diperbarui. Ikon palet (2s) dan UI dialog/tabel tidak disentuh.
+- Verifikasi agent-browser (1280×800): taruh PULSE + SAKLAR via drag pointer sintetis dari palet; computed .pu-wave = rgb(234,179,8) (=--on) dan .pu-freq = rgb(111,123,102) (=--ink2); saklar dinyalakan → knob rgb(234,179,8) — kuning simbol PULSE dan knob saklar IDENTIK di screenshot upload/v-2t-canvas.png + upload/v-2t-canvas-on.png; errors kosong.
+- Pembersihan: BERSIHKAN dua langkah, reload fresh → nodes=0 wires=0 (SQLite bersih); browser ditutup. (Catatan: eval sebelumnya sempat return {} karena akses #statGates yang tak ada — bukan masalah aplikasi.)
+
+Stage Summary:
+- Simbol PULSE di kanvas kini memakai kuning vivid yang PERSIS sama dengan saklar/kabel/lampu saat aktif (#EAB308), tanpa lagi nuansa oranye pucat; label frekuensinya netral abu kehijauan seperti label komponen lain. Perubahan murni CSS, engine tak tersentuh.
