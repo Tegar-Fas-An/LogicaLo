@@ -542,24 +542,35 @@ function flashSaved(){
   setTimeout(()=>{el.classList.remove('lit');el.textContent='SERVER PYTHON · DB ✓';},1400);
 }
 function send(cmd,args){
-  const run=()=>post('/api/command',{circuit:CID,cmd,args:args||{},
-    /* vlag: seberapa jauh visual tertinggal di belakang jam server (ms
-       virtual) — server mengeksekusi perintah di titik yang SEDANG dilihat
-       pengguna, bukan di ujung jendela tick, sehingga denyut PULSE tidak
-       melompat tiap ada perintah lain (bug tekan-saklar-lain) */
-    vlag:(tlTimers.size>0||tickTimer!==null)
-      ?Math.max(0,Math.min(HORIZON,(batchEndReal-performance.now())/speedF))
-      :0}).then(res=>{
+  const run=()=>{
+    const sentAt=performance.now(); /* acuan grid: t=0 jawaban = saat KIRIM */
+    const vlagUsed=(tlTimers.size>0||tickTimer!==null)
+      ?Math.max(0,Math.min(HORIZON,(batchEndReal-sentAt)/speedF))
+      :0;
+    return post('/api/command',{circuit:CID,cmd,args:args||{},
+      /* vlag: seberapa jauh visual tertinggal di belakang jam server (ms
+         virtual) — server mengeksekusi perintah di titik yang SEDANG dilihat
+         pengguna, bukan di ujung jendela tick, sehingga denyut PULSE tidak
+         melompat tiap ada perintah lain (bug tekan-saklar-lain) */
+      vlag:vlagUsed}).then(res=>{
     if(res.circuitId){CID=res.circuitId;try{localStorage.setItem(CID_KEY,CID);}catch(_){/* abaikan */}}
     if(res.horizon)HORIZON=res.horizon;
     LAST_MORE=!!res.hasMore;
+    /* JANGKARKAN batch jawaban ke grid lama: t=0 jawaban (titik eksekusi
+       perintah) wajib jatuh tepat di SAAT PERINTAH DIKIRIM pada grid yang
+       sedang diputar. Dulu pad=0 menjangkarkannya ke saat respons DATANG —
+       seluruh event mundur sejauh RTT jaringan (fetch+proxy+SQLite) tiap
+       ada perintah: denyut PULSE tersendat singkat tiap saklar ditekan dan
+       grid bergeser permanen +RTT. Bila vlag=0 (tak ada pemutaran) batch
+       memang mulai segar dari saat ini. */
+    const anchor=vlagUsed>0?(sentAt-performance.now()):0;
     /* keep=true bila memang ada pemutaran berjalan: timer denyut tertunda
-       TETAP hidup dan batch jawaban (yang berangkat dari titik visual kini)
-       menyambung mulus ke grid yang sama */
-    playTimeline(res.events||[],0,tlTimers.size>0||tickTimer!==null);
+       TETAP hidup dan batch jawaban menyambung mulus ke grid yang sama */
+    playTimeline(res.events||[],anchor,tlTimers.size>0||tickTimer!==null);
     if(res.saved)flashSaved();
     return res;
   }).catch(err=>{toast('Server: '+err.message);});
+  };
   q=q.then(run,run);
   return q;
 }
@@ -573,7 +584,11 @@ function clearTimeline(){
 }
 function playTimeline(events,pad,keep){
   if(keep)cancelTickChain();else clearTimeline();
-  const t0=performance.now();const padMs=Math.max(0,pad||0);
+  const t0=performance.now();
+  /* pad boleh NEGATIF: jawaban perintah dijangkarkan ke grid lama (t=0 =
+     titik eksekusi yg diputar pada saat perintah dikirim). Event yg sudah
+     lewat tetap aman — schedEv mematok dt>=0 (tembak segera, urut kronologis). */
+  const padMs=Number.isFinite(pad)?pad:0;
   for(const ev of events){
     schedEv(()=>applyServerEvent(ev),(ev.t*speedF)+padMs-(performance.now()-t0));
   }

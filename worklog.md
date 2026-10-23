@@ -444,3 +444,24 @@ Work Log:
 
 Stage Summary:
 - Menekan saklar mana pun (terhubung atau tidak) kini TIDAK lagi mengganggu denyut PULSE: fase, frekuensi, dan warna simbolnya terus mengalir mulus; kabel keluaran ikut stabil. Perbaikan menjangkau SEMUA perintah (toggle/invert/add/hapus/set_freq/undo) karena semuanya lewat jalur send() yang sama — ritme osilator kini kebal terhadap aktivitas pengguna.
+
+---
+Task ID: 2x
+Agent: Z.ai Code (main)
+Task: Lanjutan keluhan 2w dari pengguna — "udah mendingan si, tapi masih terpengaruh kayak itu animasi dan proses saklar kayak ngeblok sinyal pulsenya bentar" — menekan saklar masih menyandatkan denyut PULSE sejenak.
+
+Work Log:
+- Akar sisa masalah (murni klien; engine/index.py TAK tersentuh): send() memutar batch jawaban perintah dengan playTimeline(res.events, 0, keep) — pad=0 menjangkarkan t=0 batch (titik eksekusi perintah t_cmd = clock − vlag) ke saat respons DATANG (R), padahal grid pemutaran yang sedang berjalan memetakan t_cmd ke saat perintah DIKIRIM (S) — persis definisi vlag. Akibatnya tiap perintah: (1) seluruh event batch (termasuk toggle PULSE) mundur sejauh RTT penuh (fetch+proxy Caddy+thread Python+autosave SQLite, terukur 3–43 ms) → denyut PULSE tersendat sejenak tiap saklar ditekan; (2) batchEndReal ikut bergeser +RTT → grid geser permanen (kumulatif bila ditekan berulang).
+- Fix static/index.html dua titik:
+  1) send(): sentAt = performance.now() saat POST benar-benar dieksekusi (di dalam antrean q) + vlagUsed dihitung dari sentAt; pada respons, anchor = vlagUsed>0 ? (sentAt − performance.now()) : 0 → playTimeline(res.events, anchor, keep). Anchor negatif = selisih waktu-kirim vs waktu-datang, sehingga t=0 batch jatuh TEPAT di titik grid lama; bila vlag=0 (tak ada pemutaran) batch memang mulai segar.
+  2) playTimeline(): patokan pad ≥ 0 dihapus → padMs = Number.isFinite(pad)?pad:0 (pad negatif sah). Event yang sudah lewat tetap aman — schedEv mematok dt ≥ 0 (tembak segera, urut kronologis). batchEndReal = t0+padMs+HORIZON×speedF otomatis mendarat di kelanjutan grid lama; rantai tick berikutnya ikut grid yang sama.
+- Verifikasi agent-browser (1280×800): rangkaian PULSE (2 Hz) —kabel— LAMPU + SAKLAR tak tersambung (drag pointer sintetis dari palet; kabel via drag pin.out→pin.in, hit-test elementFromPoint "pin in" ✓); instrumentasi: window.fetch dibungkus utk mencatat RTT /api/command + MutationObserver class node-pulse & .w-vis:
+  - 3 tekanan saklar (jeda 1 dtk): 19 toggle PULSE, SELURUH 18 interval 249,4–250,9 ms (target 250 persis), kabel identik & selalu bergantian (altOk true dua-duanya), TANPA satu pun outlier di sekitar titik tekan.
+  - Stres: 6 tekanan berjarak 120 ms — semua interval tetap 249,6–250,7 ms; RTT terukur 2,1–4,9 ms (koneksi pertama 42,6 ms) — terserap anchor, nol efek terlihat.
+  - Tempo 0,5× (data-f 1.7 = gerak lambat): interval steady 425,0 ms = 250×1,7 PERSIS (perilaku slow-motion yang memang disengaja — tombol tempo memakai pengali durasi, label = pengali kecepatan), tetap stabil lewat 3 tekanan tambahan.
+  - errors kosong; server.log bersih (semua 200); kanvas dibersihkan 2 langkah → reload → nodes=0 wires=0 (SQLite bersih); browser ditutup.
+  - Pelajaran CLI: agent-browser tidak menerima --timeout (posisi flag salah membuat ekspresi eval ikut terparse "Unexpected number") — tulis skrip eval ke file upload/*.js lalu eval "$(cat …)".
+- Artefak: upload/v-2x-pulse-stable.png, upload/measure-2x.js, upload/stress-2x.js. File berubah: static/index.html SAJA (server TIDAK di-restart — statis disajikan per-request, tab lama perlu refresh manual).
+
+Stage Summary:
+- Denyut PULSE kini kebal total terhadap perintah apa pun (tekan saklar, tambah/hapus, undo, dsb.): batch jawaban dijangkarkan ke grid waktu yang sedang diputar (t=0 = saat perintah DIKIRIM), bukan ke saat respons datang — lag jaringan/RTT tidak lagi menyandatkan ritme osilator sekalipun tombol ditekan beruntun, dan grid tidak bergeser permanen lagi. Perubahan murni klien di 2 titik; engine & server tak tersentuh.
