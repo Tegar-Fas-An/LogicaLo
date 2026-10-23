@@ -84,6 +84,7 @@ EQ = {
 PULSE_MIN_HZ = 0.5
 PULSE_MAX_HZ = 20.0
 PULSE_DEFAULT_HZ = 2.0
+PULSE_DEFAULT_DUTY = 50.0
 
 
 def clamp_freq(f):
@@ -93,6 +94,16 @@ def clamp_freq(f):
     except (TypeError, ValueError):
         f = PULSE_DEFAULT_HZ
     return min(PULSE_MAX_HZ, max(PULSE_MIN_HZ, f))
+
+
+def clamp_duty(d):
+    """Jaga duty cycle pada 0–100 (% waktu keluaran bernilai 1).
+    0 = selalu rendah, 100 = selalu tinggi (keadaan tunak, tanpa denyut)."""
+    try:
+        d = float(d)
+    except (TypeError, ValueError):
+        d = PULSE_DEFAULT_DUTY
+    return min(100.0, max(0.0, d))
 
 
 class ApiError(Exception):
@@ -107,6 +118,7 @@ def node_out(n):
     }
     if n['type'] == 'PULSE':
         d['freq'] = round(n.get('freq', PULSE_DEFAULT_HZ), 2)
+        d['duty'] = round(clamp_duty(n.get('duty', PULSE_DEFAULT_DUTY)), 1)
     return d
 
 
@@ -167,14 +179,64 @@ class Circuit:
         return max(MIN_DELAY_MS, node['delay'])
 
     # ------------------------------------------------- osilator PULSE
-    def _pulse_half_ms(self, node):
-        """Setengah periode pulsa (ms) — keluaran berubah tiap selang ini."""
-        return 500.0 / max(PULSE_MIN_HZ, node.get('freq', PULSE_DEFAULT_HZ))
+    def _pulse_period_ms(self, node):
+        """Periode satu siklus penuh (ms) — 1000/freq."""
+        return 1000.0 / max(PULSE_MIN_HZ, node.get('freq', PULSE_DEFAULT_HZ))
+
+    def _pulse_high_ms(self, node):
+        """Durasi keluaran TINGGI (ms) = porsi duty dari periode."""
+        return self._pulse_period_ms(node) * clamp_duty(node.get('duty', PULSE_DEFAULT_DUTY)) / 100.0
+
+    def _pulse_low_ms(self, node):
+        """Durasi keluaran RENDAH (ms) = sisa periode."""
+        return self._pulse_period_ms(node) - self._pulse_high_ms(node)
+
+    def _pulse_phase_ms(self, node):
+        """Durasi fase keluaran SAAT INI (ms): tinggi = duty% periode,
+        rendah = sisanya (fase asimetris untuk duty ≠ 50%)."""
+        return self._pulse_high_ms(node) if node['out'] == 1 else self._pulse_low_ms(node)
+
+    def _pulse_steady_target(self, node):
+        """Keadaan tunak duty 0/100 → keluaran 0/1 (tanpa denyut);
+        None berarti osilasi normal."""
+        d = clamp_duty(node.get('duty', PULSE_DEFAULT_DUTY))
+        if d <= 0.0:
+            return 0
+        if d >= 100.0:
+            return 1
+        return None
+
+    def _pulse_enforce_steady(self, node, ev=None):
+        """Duty 0/100: paksa keluaran ke keadaan tunak + usangkan SEMUA event
+        osilator (seq dinaikkan). Kembalikan True bila keluaran berubah.
+        Bila `ev` diberikan, perubahan dicatat + disebarkan ke kabel/pin
+        tujuan (pola yang sama dengan perintah toggle saklar)."""
+        tgt = self._pulse_steady_target(node)
+        if tgt is None:
+            return False
+        key = (node['id'], -1)
+        self.seq[key] = self.seq.get(key, 0) + 1
+        self.pending.pop(key, None)
+        if node['out'] != tgt:
+            node['out'] = tgt
+            if ev is not None:
+                ev.append({'t': 0.0, 'kind': 'out', 'node': node['id'], 'value': tgt})
+                for w in node['outWires']:
+                    if w['value'] != tgt:
+                        w['value'] = tgt
+                        ev.append({'t': 0.0, 'kind': 'wire', 'wire': w['id'], 'value': tgt})
+                        tgtn = self.nodes.get(w['to'])
+                        if tgtn is not None:
+                            self.schedule(tgtn, w['toPin'], tgt,
+                                          self.t0 + self._delay_of(tgtn))
+            return True
+        return False
 
     def _schedule_pulse(self, node, t):
-        """Jadwalkan toggle keluaran berikutnya. Event osilator memakai
-        pin -1 (bukan pin masukan). Osilator hanya boleh punya TEPAT SATU
-        event tertunda: setiap penjadwalan menaikkan seq sehingga SEMUA
+        """Jadwalkan toggle keluaran berikutnya (val = lawan keluaran kini,
+        due = durasi fase kini — tinggi/rendah sesuai duty). Event osilator
+        memakai pin -1 (bukan pin masukan). Osilator hanya boleh punya TEPAT
+        SATU event tertunda: setiap penjadwalan menaikkan seq sehingga SEMUA
         event osilator lama otomatis usang. Dulu memakai politik schedule()
         umum — bila due baru lebih belakang dari due lama, event lama
         (berfrekuensi lama) tetap hidup dan ikut menembak: setelah set_freq
@@ -186,7 +248,9 @@ class Circuit:
 
     def _fire_pulse(self, node, t, tr, val, events):
         """Terapkan toggle keluaran PULSE + sebarkan ke kabel, lalu
-        jadwalkan toggle berikutnya (osilator tak pernah berhenti)."""
+        jadwalkan toggle berikutnya (osilator tak pernah berhenti).
+        Selang menuju toggle berikutnya = durasi fase BARU: tinggi selang
+        duty% periode, rendah sisanya (duty cycle)."""
         if node['out'] != val:
             node['out'] = val
             events.append({'t': tr, 'kind': 'out', 'node': node['id'], 'value': val})
@@ -197,7 +261,8 @@ class Circuit:
                     tgt = self.nodes.get(w['to'])
                     if tgt is not None:
                         self.schedule(tgt, w['toPin'], val, t + self._delay_of(tgt))
-        self._schedule_pulse(node, t + self._pulse_half_ms(node))
+        self._schedule_pulse(node, t + (self._pulse_high_ms(node) if val == 1
+                                        else self._pulse_low_ms(node)))
 
     # ------------------------------------------------- propagasi
     def advance(self, until):
@@ -268,7 +333,7 @@ class Circuit:
             src['outWires'].remove(w)
 
     # ------------------------------------------------- pembuatan node
-    def add_node(self, type_, x, y, label=None, freq=None):
+    def add_node(self, type_, x, y, label=None, freq=None, duty=None):
         if type_ not in TYPES:
             raise ApiError(f'Tipe komponen tidak dikenal: {type_}')
         n_in = TYPES[type_]
@@ -287,8 +352,13 @@ class Circuit:
         }
         if type_ == 'PULSE':
             node['freq'] = clamp_freq(freq if freq is not None else PULSE_DEFAULT_HZ)
+            node['duty'] = clamp_duty(duty if duty is not None else PULSE_DEFAULT_DUTY)
             self.nodes[node['id']] = node
-            self._schedule_pulse(node, self.t0 + self._pulse_half_ms(node))
+            tgt = self._pulse_steady_target(node)
+            if tgt is not None:
+                node['out'] = tgt   # duty 0/100: mulai pada keadaan tunak
+            else:
+                self._schedule_pulse(node, self.t0 + self._pulse_phase_ms(node))
             return node
         self.nodes[node['id']] = node
         return node
@@ -328,7 +398,7 @@ class Circuit:
         if cmd == 'add_node':
             nd = self.add_node(str(args.get('type', '')),
                                float(args.get('x', 0)), float(args.get('y', 0)),
-                               args.get('label'), args.get('freq'))
+                               args.get('label'), args.get('freq'), args.get('duty'))
             self.dirty = True
             return {'node': node_out(nd), 'events': []}
 
@@ -355,11 +425,31 @@ class Circuit:
             if node['type'] != 'PULSE':
                 raise ApiError('Hanya PEMBANGKIT PULSA yang punya frekuensi')
             node['freq'] = clamp_freq(args.get('freq'))
-            # event osilator lama otomatis usang (seq naik) — jadwalkan ulang
-            # dari sekarang dengan setengah periode yang baru
-            self._schedule_pulse(node, self.t0 + self._pulse_half_ms(node))
+            if args.get('duty') is not None:
+                node['duty'] = clamp_duty(args.get('duty'))
+            ev = []
+            if self._pulse_steady_target(node) is not None:
+                # duty 0/100 → keadaan tunak; keluaran dipaksa + disebarkan
+                self._pulse_enforce_steady(node, ev)
+            else:
+                # event osilator lama otomatis usang (seq naik) — jadwalkan
+                # ulang dari sekarang dengan durasi fase yang baru
+                self._schedule_pulse(node, self.t0 + self._pulse_phase_ms(node))
             self.dirty = True
-            return {'node': node_out(node), 'events': []}
+            return {'node': node_out(node), 'events': ev}
+
+        if cmd == 'set_duty':
+            node = self._node(args.get('node'))
+            if node['type'] != 'PULSE':
+                raise ApiError('Hanya PEMBANGKIT PULSA yang punya duty cycle')
+            node['duty'] = clamp_duty(args.get('duty'))
+            ev = []
+            if self._pulse_steady_target(node) is not None:
+                self._pulse_enforce_steady(node, ev)
+            else:
+                self._schedule_pulse(node, self.t0 + self._pulse_phase_ms(node))
+            self.dirty = True
+            return {'node': node_out(node), 'events': ev}
 
         if cmd == 'connect':
             src = self._node(args.get('from'))
@@ -534,6 +624,12 @@ class Circuit:
             }
             if t == 'PULSE':
                 node['freq'] = clamp_freq(nd.get('freq'))
+                node['duty'] = clamp_duty(nd.get('duty'))
+                tgt = c._pulse_steady_target(node)
+                if tgt is not None:
+                    # paksa SEBELUM kabel dibangun agar nilai awal kabel
+                    # konsisten dengan keadaan tunak keluaran
+                    node['out'] = tgt
             c.nodes[nid] = node
             m = re.fullmatch(r'n(\d+)', nid)
             if m:
@@ -563,9 +659,10 @@ class Circuit:
         c._ctr = itertools.count(mx + 1)
         # tanam event osilator untuk semua PEMBANGKIT PULSA agar pulsa
         # langsung berdenyut setelah pemulihan SQLite / undo / set_graph
+        # (node duty 0/100 tunak — tanpa event osilator)
         for n in c.nodes.values():
-            if n['type'] == 'PULSE':
-                c._schedule_pulse(n, c.t0 + c._pulse_half_ms(n))
+            if n['type'] == 'PULSE' and c._pulse_steady_target(n) is None:
+                c._schedule_pulse(n, c.t0 + c._pulse_phase_ms(n))
         return c
 
 

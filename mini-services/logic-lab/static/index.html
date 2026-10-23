@@ -164,7 +164,29 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .pu-wave{fill:none;stroke:var(--on-deep);stroke-width:2.2;stroke-linejoin:round}
 .pu-freq{font-family:'IBM Plex Mono',monospace;font-size:9px;font-weight:700;fill:var(--on-deep);text-anchor:middle;pointer-events:none}
 #insBody input[type=range]{width:100%;accent-color:var(--accent-deep);margin:8px 0 2px}
-.pu-scale{display:flex;justify-content:space-between;font-size:8.5px;letter-spacing:.08em;color:var(--ink2);margin-bottom:10px}
+
+/* ---------- dialog PROPERTIES PULSE (klik kanan / tekan lama → PROPERTIES) ----------
+   Dua slider horizontal: FREKUENSI (langkah 0,25 Hz) + DUTY CYCLE (0–100%,
+   langkah 1%). Perubahan berlaku langsung; inspektur hanya menampilkan nilai. */
+#pulseWrap{position:fixed;inset:0;z-index:95;display:none;align-items:center;justify-content:center;
+  background:rgba(30,37,27,.34);padding:16px}
+#pulseWrap.show{display:flex}
+#pulseDlg{width:min(340px,92vw);background:var(--panel);border:1.5px solid var(--ink);
+  box-shadow:5px 5px 0 rgba(30,37,27,.28);animation:menuIn .14s cubic-bezier(.2,1.2,.4,1)}
+.pd-head{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line);
+  font-size:9.5px;letter-spacing:.18em;color:var(--ink2)}
+.pd-head b{font-family:'Space Grotesk',sans-serif;font-size:14px;letter-spacing:.02em;color:var(--ink)}
+.pd-head .pd-x{margin-left:auto;width:26px;height:26px;display:flex;align-items:center;justify-content:center;
+  color:var(--ink2);flex-shrink:0}
+.pd-head .pd-x:hover{color:var(--ink);background:rgba(30,37,27,.08)}
+.pd-body{padding:13px 14px 4px}
+.pd-lab{display:flex;justify-content:space-between;align-items:baseline;font-size:9.5px;letter-spacing:.16em;color:var(--ink2)}
+.pd-lab b{font-size:14px;letter-spacing:.02em;color:var(--on-deep);font-family:'IBM Plex Mono',monospace}
+#pulseDlg input[type=range]{width:100%;accent-color:var(--accent-deep);margin:6px 0 2px;height:28px;cursor:pointer}
+.pd-scale{display:flex;justify-content:space-between;font-size:8.5px;letter-spacing:.08em;color:var(--ink2);margin-bottom:15px}
+.pd-note{font-size:9px;line-height:1.65;color:var(--ink2);margin:2px 0 14px}
+.pd-foot{padding:0 14px 14px}
+.pd-foot .btn{width:100%;justify-content:center}
 .sw-knob{transition:transform .16s cubic-bezier(.3,1.4,.5,1);pointer-events:none}
 .sw-knobc{fill:var(--paper);stroke:var(--ink);stroke-width:2}
 .node.on .sw-knobc{fill:var(--on)}
@@ -228,14 +250,6 @@ main{flex:1;display:flex;min-height:0;position:relative}
 #ctxMenu button svg{flex-shrink:0;stroke:currentColor}
 #ctxMenu .mi-hapus svg{stroke:var(--accent-deep)}
 #ctxMenu button.mi-hapus:not(.dis):hover svg{stroke:#fff}
-/* blok pengaturan frekuensi PULSE di menu konteks (klik kanan / tekan lama) */
-#miFreq{padding:10px 13px 12px;border-bottom:1px solid var(--line)}
-#miFreq .mi-freq-head{display:flex;align-items:center;gap:9px;font-size:10.5px;letter-spacing:.14em}
-#miFreq .mi-freq-head svg{flex-shrink:0;stroke:currentColor}
-#miFreq .mi-freq-head b{margin-left:auto;font-size:11px;letter-spacing:.02em;color:var(--on-deep)}
-#miFreq .mi-freq-row{display:flex;gap:8px;margin-top:9px}
-#miFreq .mi-freq-row button{flex:1;width:auto;justify-content:center;font-size:15px;font-weight:600;
-  line-height:1;padding:8px 0;border:1.2px solid var(--ink);background:var(--paper)}
 
 /* ---------- inspektur ---------- */
 .sheet-bar{display:none}
@@ -439,16 +453,10 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
 </footer>
 
 <div id="ctxMenu" role="menu">
-  <div id="miFreq" style="display:none">
-    <div class="mi-freq-head">
-      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 13h4l3-8 4 14 3-8h6"/></svg>
-      <span>FREKUENSI</span><b id="miHzVal">2 Hz</b>
-    </div>
-    <div class="mi-freq-row">
-      <button type="button" data-freq="dn" aria-label="Perlambat pulsa">−</button>
-      <button type="button" data-freq="up" aria-label="Percepat pulsa">+</button>
-    </div>
-  </div>
+  <button data-act="props" class="mi-props" style="display:none">
+    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-6M4 9V3M12 21v-9M12 6V3M20 21v-4M20 11V3M1 12h6M9 9h6M17 14h6"/></svg>
+    <span>PROPERTIES</span>
+  </button>
   <button data-act="hapus" class="mi-hapus">
     <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg>
     <span>HAPUS</span>
@@ -461,6 +469,28 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
     <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
     <span>BATAL</span>
   </button>
+</div>
+
+<!-- dialog PROPERTIES PULSE: frekuensi (langkah 0,25 Hz) + duty cycle (0–100%, langkah 1%) -->
+<div id="pulseWrap">
+  <div id="pulseDlg" role="dialog" aria-modal="true" aria-label="Properti PULSE">
+    <div class="pd-head">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 13h4l3-8 4 14 3-8h6"/></svg>
+      <b id="pdTitle">PULSE</b>
+      <span>PROPERTIES</span>
+      <button class="pd-x" id="pdX" aria-label="Tutup properties"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+    </div>
+    <div class="pd-body">
+      <div class="pd-lab"><span>FREKUENSI</span><b id="pdHz">2 Hz</b></div>
+      <input id="pdFreq" type="range" min="0.5" max="20" step="0.25" value="2" aria-label="Frekuensi pulsa, langkah 0,25 Hz">
+      <div class="pd-scale"><span>0,5 Hz</span><span>10 Hz</span><span>20 Hz</span></div>
+      <div class="pd-lab"><span>DUTY CYCLE</span><b id="pdDuty">50%</b></div>
+      <input id="pdDutyR" type="range" min="0" max="100" step="1" value="50" aria-label="Duty cycle, langkah 1 persen">
+      <div class="pd-scale"><span>0%</span><span>50%</span><span>100%</span></div>
+      <p class="pd-note">Perubahan langsung berlaku. Duty cycle = persentase waktu keluaran bernilai 1 dalam satu siklus (0% selalu rendah, 100% selalu tinggi).</p>
+    </div>
+    <div class="pd-foot"><button class="btn" id="pdOk">SELESAI</button></div>
+  </div>
 </div>
 
 <div id="toast"></div>
@@ -628,6 +658,7 @@ function nodeGeom(type){
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const pad=n=>String(n).padStart(2,'0');
 const fmtHz=f=>((Math.round(f*10)/10).toString().replace('.',','))+' Hz';
+const fmtDuty=d=>Math.round(d)+'%';
 const mobileMode=()=>matchMedia('(max-width:820px)').matches;
 function el(tag,attrs,parent){
   const n=document.createElementNS(NS,tag);
@@ -718,6 +749,7 @@ function buildNode(d){
     out:d.out||0,
     delay:d.delay||85,
     freq:d.freq||2,
+    duty:(d.duty!=null?d.duty:50),
     inVals:(d.inVals||Array(t.inputs).fill(0)).slice(0,t.inputs),
     inWires:Array(t.inputs).fill(null),outWires:[],
     pinEls:[],outPin:null,knob:null,el:null
@@ -992,15 +1024,15 @@ const menu=document.getElementById('ctxMenu');
 function openMenu(node){
   ctxNode=node;
   const invBtn=menu.querySelector('[data-act="invert"]');
+  const propsBtn=menu.querySelector('[data-act="props"]');
+  const isP=node.type==='PULSE';
   const can=node.type==='SWITCH'||!!META.invert[node.type];
   invBtn.classList.toggle('dis',!can);
   invBtn.title=can?'':'Tidak berlaku untuk komponen ini';
-  const mf=document.getElementById('miFreq'); /* blok frekuensi khusus PULSE */
-  if(mf){
-    const isP=node.type==='PULSE';
-    mf.style.display=isP?'block':'none';
-    if(isP){const mv=document.getElementById('miHzVal');if(mv)mv.textContent=fmtHz(node.freq||2);}
-  }
+  /* PULSE: INVERT (yang dulu tampil redup/tak berlaku) diganti PROPERTIES —
+     dialog slider frekuensi + duty cycle. */
+  invBtn.style.display=isP?'none':'';
+  propsBtn.style.display=isP?'':'none';
   menu.classList.add('show');
   positionMenu(node);
 }
@@ -1019,35 +1051,15 @@ function positionMenu(node){
   menu.style.visibility='';
 }
 function closeMenu(){if(!ctxNode)return;ctxNode=null;menu.classList.remove('show');}
-function stepFreq(n,d){
-  /* ubah frekuensi PULSE dari menu klik kanan / tekan lama: langkah 0,5 Hz,
-     rentang 0,5–20 (sama dengan slider inspektur). Menu TETAP terbuka
-     agar bisa menyetel beberapa kali berturut-turut. */
-  const f=Math.min(20,Math.max(0.5,Math.round(((n.freq||2)+d)*2)/2));
-  if(f===n.freq)return;
-  n.freq=f;
-  if(n.freqText)n.freqText.textContent=fmtHz(f);
-  const mv=document.getElementById('miHzVal');if(mv)mv.textContent=fmtHz(f);
-  if(selected&&selected.id===n.id&&selected.type==='PULSE'){
-    const hz=document.getElementById('puHz');if(hz)hz.textContent=fmtHz(f);
-    const rg=document.getElementById('puRange');if(rg)rg.value=String(f);
-  }
-  send('set_freq',{node:n.id,freq:f});
-  histCommit();
-}
 menu.addEventListener('pointerdown',e=>e.stopPropagation());
 menu.addEventListener('click',e=>{
-  const fb=e.target.closest('[data-freq]');
-  if(fb){ /* tombol − / + frekuensi: menu tetap terbuka */
-    if(ctxNode&&ctxNode.type==='PULSE')stepFreq(ctxNode,fb.dataset.freq==='up'?0.5:-0.5);
-    return;
-  }
   const b=e.target.closest('button');
   if(!b||b.classList.contains('dis'))return;
   const n=ctxNode;closeMenu();
   if(!n)return;
   if(b.dataset.act==='hapus'){deleteNode(n);toast('Komponen dihapus');}
   else if(b.dataset.act==='invert')doInvert(n);
+  else if(b.dataset.act==='props')openPulseProps(n);
 });
 document.addEventListener('pointerdown',e=>{if(ctxNode&&!menu.contains(e.target))closeMenu();},true);
 svg.addEventListener('contextmenu',e=>{
@@ -1076,6 +1088,65 @@ function doInvert(node){
     toast(`${TYPES[oldType].name} → ${res.type}`);
   });
 }
+
+/* ---------- dialog PROPERTIES PULSE (frekuensi + duty cycle) ----------
+   Dibuka dari menu klik kanan / tekan lama → PROPERTIES. Dua slider
+   horizontal: FREKUENSI (langkah 0,25 Hz) & DUTY CYCLE (0–100%, langkah
+   1%). 'input' hanya memperbarui label LOKAL — dulu set_freq dikirim pada
+   setiap 'input' (puluhan per detik saat menggeser) dan tiap respons
+   menumbuhkan rantai /api/tick baru sehingga jam virtual melaju berlipat
+   dan denyut tampil jauh lebih cepat dari frekuensinya (bug 2q).
+   'change' = sekali per pelepasan slider → kirim + satu entri riwayat. */
+const pulseWrap=document.getElementById('pulseWrap');
+let pdNode=null;
+function openPulseProps(n){
+  if(!n||n.type!=='PULSE')return;
+  pdNode=n;
+  document.getElementById('pdTitle').textContent=n.label||'PULSE';
+  const f=n.freq||2,d=(n.duty!=null?n.duty:50);
+  document.getElementById('pdFreq').value=String(f);
+  document.getElementById('pdDutyR').value=String(d);
+  document.getElementById('pdHz').textContent=fmtHz(f);
+  document.getElementById('pdDuty').textContent=fmtDuty(d);
+  pulseWrap.classList.add('show');
+}
+function closePulseProps(){pdNode=null;pulseWrap.classList.remove('show');}
+function pdSyncInspector(){ /* inspektur hanya menampilkan nilai — ikutkan */
+  if(!pdNode||selected!==pdNode)return;
+  const hz=document.getElementById('puHz');if(hz)hz.textContent=fmtHz(pdNode.freq||2);
+  const db=document.getElementById('puDuty');if(db)db.textContent=fmtDuty(pdNode.duty!=null?pdNode.duty:50);
+}
+document.getElementById('pdX').addEventListener('click',closePulseProps);
+document.getElementById('pdOk').addEventListener('click',closePulseProps);
+pulseWrap.addEventListener('pointerdown',e=>{if(e.target===pulseWrap)closePulseProps();});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&pulseWrap.classList.contains('show'))closePulseProps();
+});
+document.getElementById('pdFreq').addEventListener('input',()=>{
+  if(!pdNode)return;
+  const f=parseFloat(document.getElementById('pdFreq').value);
+  pdNode.freq=f;
+  document.getElementById('pdHz').textContent=fmtHz(f);
+  if(pdNode.freqText)pdNode.freqText.textContent=fmtHz(f);
+  pdSyncInspector();
+});
+document.getElementById('pdFreq').addEventListener('change',()=>{
+  if(!pdNode)return;
+  send('set_freq',{node:pdNode.id,freq:pdNode.freq});
+  histCommit();
+});
+document.getElementById('pdDutyR').addEventListener('input',()=>{
+  if(!pdNode)return;
+  const d=parseFloat(document.getElementById('pdDutyR').value);
+  pdNode.duty=d;
+  document.getElementById('pdDuty').textContent=fmtDuty(d);
+  pdSyncInspector();
+});
+document.getElementById('pdDutyR').addEventListener('change',()=>{
+  if(!pdNode)return;
+  send('set_duty',{node:pdNode.id,duty:pdNode.duty});
+  histCommit();
+});
 
 /* ---------- interaksi pointer global (geser, cubit, seret) ---------- */
 const MOVE_T=6;
@@ -1238,7 +1309,7 @@ function snapGraph(){
   return JSON.stringify({
     nodes:[...gates.values()].map(n=>({id:n.id,type:n.type,label:n.label,
       x:Math.round(n.x),y:Math.round(n.y),on:!!n.on,out:n.out||0,
-      inVals:n.inVals.slice(),delay:n.delay||85,freq:n.freq})),
+      inVals:n.inVals.slice(),delay:n.delay||85,freq:n.freq,duty:n.duty})),
     wires:[...wires.values()].map(w=>({id:w.id,from:w.from,to:w.to,toPin:w.toPin,value:w.value||0}))
   });
 }
@@ -1528,12 +1599,12 @@ const GUIDE_HTML=`
     <li><span class="no">01</span><span><b>Tarik</b> komponen dari panel ke kanvas — atau <b>ketuk</b> untuk menaruh di tengah.</span></li>
     <li><span class="no">02</span><span><b>Tarik garis</b> antar pin untuk menyambung.</span></li>
     <li><span class="no">03</span><span><b>Klik saklar</b> untuk mengirim sinyal 1.</span></li>
-    <li><span class="no">04</span><span><b>Klik kanan / tekan lama</b> untuk menu: hapus · invert · frekuensi (khusus PULSE).</span></li>
+    <li><span class="no">04</span><span><b>Klik kanan / tekan lama</b> untuk menu: hapus · invert · <b>PROPERTIES</b> (khusus PULSE).</span></li>
     <li><span class="no">05</span><span><b>Klik gerbang</b> untuk tabel kebenaran.</span></li>
     <li><span class="no">06</span><span><b>Scroll / cubit</b> untuk zoom — seret area kosong untuk menggeser kanvas.</span></li>
     <li><span class="no">07</span><span><b>Muat contoh</b> dari menu CONTOH untuk mulai cepat. Rangkaian tersimpan otomatis.</span></li>
     <li><span class="no">08</span><span><b>Salah taruh / salah sambung?</b> Tekan tombol <b>↶ ↷</b> di kanan bawah — urungkan & ulangi langkah (desktop: Ctrl+Z / Ctrl+Y).</span></li>
-    <li><span class="no">09</span><span><b>PULSE</b> membangkitkan denyut 0↔1 sendiri — atur frekuensinya lewat slider di panel ini atau tombol − / + di menu tekan lama.</span></li>
+    <li><span class="no">09</span><span><b>PULSE</b> membangkitkan denyut 0↔1 sendiri — atur <b>frekuensi &amp; duty cycle</b>-nya lewat menu klik kanan / tekan lama → <b>PROPERTIES</b> (dialog dua slider).</span></li>
   </ol>
 </div>`;
 function renderInspector(){
@@ -1558,12 +1629,13 @@ function renderInspector(){
       <p class="ins-note" style="margin-top:10px">Klik saklarnya langsung di kanvas juga bisa — satu ketukan berarti satu alihan. Menu tekan lama juga punya pilihan INVERT.</p>
     </div>`;
   }else if(t==='PULSE'){
+    /* slider dipindah ke dialog PROPERTIES (menu klik kanan / tekan lama) —
+       panel ini hanya menampilkan BESARNYA nilai frekuensi & duty cycle. */
     html+=`<div class="ins-sec">
       <div class="ins-row"><span>FREKUENSI</span><b id="puHz" class="lit">${fmtHz(selected.freq||2)}</b></div>
-      <input id="puRange" type="range" min="0.5" max="20" step="0.5" value="${selected.freq||2}" aria-label="Frekuensi pulsa">
-      <div class="pu-scale"><span>0,5 Hz</span><span>20 Hz</span></div>
+      <div class="ins-row"><span>DUTY CYCLE</span><b id="puDuty" class="lit">${fmtDuty(selected.duty!=null?selected.duty:50)}</b></div>
       <div class="ins-row"><span>KELUARAN</span><b id="puOut">${selected.out===1?'1 (TINGGI)':'0 (RENDAH)'}</b></div>
-      <p class="ins-note" style="margin-top:10px">Keluaran otomatis bergantian 0↔1 sesuai kecepatan yang disetel. Sambungkan pinnya ke LAMPU atau gerbang, lalu geser slider untuk mempercepat/melambatkan denyut.</p>
+      <p class="ins-note" style="margin-top:10px">Keluaran otomatis bergantian 0↔1. Atur <b>frekuensi &amp; duty cycle</b> lewat menu <b>klik kanan / tekan lama → PROPERTIES</b> (dialog dua slider).</p>
     </div>`;
   }else if(t==='LAMP'){
     const v=selected.inVals[0];
@@ -1586,25 +1658,6 @@ function renderInspector(){
   document.getElementById('insDel').addEventListener('click',()=>deleteNode(selected));
   const tg=document.getElementById('insTgl');
   if(tg)tg.addEventListener('click',()=>toggleSwitch(selected));
-  const pr=document.getElementById('puRange');
-  if(pr){
-    pr.addEventListener('input',()=>{
-      /* selama digeser: perbarui label secara LOKAL saja. Dulu set_freq
-         dikirim pada setiap 'input' (puluhan perintah per detik saat
-         menggeser) — tiap respons menumbuhkan rantai /api/tick baru
-         (keep=false memutus rantai lama, tick in-flight menumbuhkan
-         rantai baru) sehingga jam virtual melaju berlipat dan denyut
-         PULSE tampil jauh lebih cepat dari frekuensinya. */
-      const f=parseFloat(pr.value);
-      selected.freq=f;
-      const hz=document.getElementById('puHz');if(hz)hz.textContent=fmtHz(f);
-      if(selected.freqText)selected.freqText.textContent=fmtHz(f);
-    });
-    pr.addEventListener('change',()=>{ /* sekali per pelepasan slider */
-      send('set_freq',{node:selected.id,freq:parseFloat(pr.value)});
-      histCommit(); /* satu entri riwayat per pelepasan */
-    });
-  }
   syncCtrlLift(); /* tinggi sheet bisa berubah — posisi ikon kontrol disesuaikan */
 }
 function refreshInspectorLive(){
