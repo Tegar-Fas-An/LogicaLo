@@ -173,10 +173,16 @@ class Circuit:
 
     def _schedule_pulse(self, node, t):
         """Jadwalkan toggle keluaran berikutnya. Event osilator memakai
-        pin -1 (bukan pin masukan); seq per (node,-1) membuat event lama
-        otomatis usang saat frekuensi diubah / graph diganti."""
-        nv = 0 if node['out'] == 1 else 1
-        self.schedule(node, -1, nv, t)
+        pin -1 (bukan pin masukan). Osilator hanya boleh punya TEPAT SATU
+        event tertunda: setiap penjadwalan menaikkan seq sehingga SEMUA
+        event osilator lama otomatis usang. Dulu memakai politik schedule()
+        umum — bila due baru lebih belakang dari due lama, event lama
+        (berfrekuensi lama) tetap hidup dan ikut menembak: setelah set_freq
+        kedipan menjadi dobel / tidak sesuai frekuensi yang disetel."""
+        key = (node['id'], -1)
+        self.seq[key] = s = self.seq.get(key, 0) + 1
+        self.pending[key] = t
+        heapq.heappush(self.heap, (t, s, node['id'], -1, 0 if node['out'] == 1 else 1))
 
     def _fire_pulse(self, node, t, tr, val, events):
         """Terapkan toggle keluaran PULSE + sebarkan ke kabel, lalu

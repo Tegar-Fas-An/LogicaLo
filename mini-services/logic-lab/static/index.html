@@ -159,8 +159,10 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .sw-lab{font-size:10px;fill:var(--ink2);text-anchor:middle;pointer-events:none}
 /* pembangkit pulsa */
 .pu-body{fill:var(--panel);stroke:var(--ink);stroke-width:2}
-.pu-wave{fill:none;stroke:var(--accent-deep);stroke-width:2.2;stroke-linejoin:round}
-.pu-freq{font-family:'IBM Plex Mono',monospace;font-size:9px;font-weight:700;fill:var(--accent-deep);text-anchor:middle;pointer-events:none}
+/* simbol pulsa kuning keemasan — sama dengan warna aktif komponen lain
+   (dulu hijau --accent-deep) */
+.pu-wave{fill:none;stroke:var(--on-deep);stroke-width:2.2;stroke-linejoin:round}
+.pu-freq{font-family:'IBM Plex Mono',monospace;font-size:9px;font-weight:700;fill:var(--on-deep);text-anchor:middle;pointer-events:none}
 #insBody input[type=range]{width:100%;accent-color:var(--accent-deep);margin:8px 0 2px}
 .pu-scale{display:flex;justify-content:space-between;font-size:8.5px;letter-spacing:.08em;color:var(--ink2);margin-bottom:10px}
 .sw-knob{transition:transform .16s cubic-bezier(.3,1.4,.5,1);pointer-events:none}
@@ -226,6 +228,14 @@ main{flex:1;display:flex;min-height:0;position:relative}
 #ctxMenu button svg{flex-shrink:0;stroke:currentColor}
 #ctxMenu .mi-hapus svg{stroke:var(--accent-deep)}
 #ctxMenu button.mi-hapus:not(.dis):hover svg{stroke:#fff}
+/* blok pengaturan frekuensi PULSE di menu konteks (klik kanan / tekan lama) */
+#miFreq{padding:10px 13px 12px;border-bottom:1px solid var(--line)}
+#miFreq .mi-freq-head{display:flex;align-items:center;gap:9px;font-size:10.5px;letter-spacing:.14em}
+#miFreq .mi-freq-head svg{flex-shrink:0;stroke:currentColor}
+#miFreq .mi-freq-head b{margin-left:auto;font-size:11px;letter-spacing:.02em;color:var(--on-deep)}
+#miFreq .mi-freq-row{display:flex;gap:8px;margin-top:9px}
+#miFreq .mi-freq-row button{flex:1;width:auto;justify-content:center;font-size:15px;font-weight:600;
+  line-height:1;padding:8px 0;border:1.2px solid var(--ink);background:var(--paper)}
 
 /* ---------- inspektur ---------- */
 .sheet-bar{display:none}
@@ -283,7 +293,7 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
 .ml{font-family:'IBM Plex Mono',monospace;font-size:12px;fill:var(--ink2);text-anchor:middle}
 .mb2{stroke:var(--ink);stroke-width:2.4}
 .mp{fill:var(--paper);stroke:var(--ink);stroke-width:2}
-.mw{fill:none;stroke:var(--accent-deep);stroke-width:2.4;stroke-linejoin:round}
+.mw{fill:none;stroke:var(--on-deep);stroke-width:2.4;stroke-linejoin:round}
 .mc{fill:var(--paper);stroke:#A8A18C;stroke-width:2.4}
 .mx{stroke:#A8A18C;stroke-width:2}
 
@@ -429,6 +439,16 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
 </footer>
 
 <div id="ctxMenu" role="menu">
+  <div id="miFreq" style="display:none">
+    <div class="mi-freq-head">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 13h4l3-8 4 14 3-8h6"/></svg>
+      <span>FREKUENSI</span><b id="miHzVal">2 Hz</b>
+    </div>
+    <div class="mi-freq-row">
+      <button type="button" data-freq="dn" aria-label="Perlambat pulsa">−</button>
+      <button type="button" data-freq="up" aria-label="Percepat pulsa">+</button>
+    </div>
+  </div>
   <button data-act="hapus" class="mi-hapus">
     <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg>
     <span>HAPUS</span>
@@ -475,6 +495,8 @@ const CID_KEY='logiclab_circuit';
 let CID=null,META={eq:{},invert:{},truth:{},presets:{}},LAST_MORE=false,HORIZON=1500;
 let q=Promise.resolve();          /* antrian perintah — menjamin urutan */
 const tlTimers=new Set();let tickTimer=null;   /* pemutar timeline event */
+let tlEpoch=0;   /* generasi rantai tick — clearTimeline() menaikkan epok;
+                    respons /api/tick yang usang dibuang (lihat playTimeline) */
 function schedEv(fn,dt){const id=setTimeout(()=>{tlTimers.delete(id);fn();},Math.max(0,dt));tlTimers.add(id);}
 function flashSaved(){
   const el=document.getElementById('statSrv');if(!el)return;
@@ -496,7 +518,11 @@ function send(cmd,args){
 function moveSync(n){ /* posisi tidak memengaruhi logika — kirim di luar antrian */
   post('/api/command',{circuit:CID,cmd:'move_node',args:{node:n.id,x:n.x,y:n.y}}).catch(()=>{});
 }
-function clearTimeline(){tlTimers.forEach(clearTimeout);tlTimers.clear();if(tickTimer){clearTimeout(tickTimer);tickTimer=null;}}
+function clearTimeline(){
+  tlTimers.forEach(clearTimeout);tlTimers.clear();
+  if(tickTimer){clearTimeout(tickTimer);tickTimer=null;}
+  tlEpoch++; /* /api/tick yang masih di jalan otomatis jadi usang */
+}
 function playTimeline(events,pad,keep){
   if(!keep)clearTimeline();
   const t0=performance.now();const padMs=Math.max(0,pad||0);
@@ -504,19 +530,33 @@ function playTimeline(events,pad,keep){
     schedEv(()=>applyServerEvent(ev),(ev.t*speedF)+padMs-(performance.now()-t0));
   }
   if(LAST_MORE){ /* masih ada event tertunda di server (osilator PULSE dsb.) */
-    const lastT=events.length?events[events.length-1].t:0;
-    const wait=Math.max(250,(Math.min(Math.max(lastT,0),HORIZON)*0.7)*speedF);
+    const ep=tlEpoch; /* rantai ini hanya sah selama epok tak berubah */
+    /* BUG UTAMA "KEDIP LEBIH CEPAT DARI FREKUENSI": awal batch lanjutan
+       dulu diselaraskan ke t0+HORIZON dengan t0 = saat batch INI datang,
+       padahal basis grid batch ini adalah t0+pad (tick diminta lebih awal,
+       jadi pad>0). Akibatnya tiap sambungan batch bergeser makin maju:
+       1500 ms waktu virtual diputar hanya dalam ~wait ms waktu nyata dan
+       denyut PULSE tampil ~1,4-2× lebih cepat dari frekuensinya. Kini
+       batch lanjutan diselaraskan ke ujung grid batch ini (t0+pad+HORIZON)
+       dan tick diminta tepat waktu (~450 ms sebelum batch berikutnya),
+       sehingga laju pemutaran selalu 1:1 dengan jam virtual server. */
+    const nextBase=t0+padMs+HORIZON*speedF; /* awal batch berikutnya di garis waktu */
+    const wait=Math.max(250,nextBase-performance.now()-450);
     tickTimer=setTimeout(()=>{
       tickTimer=null;
       post('/api/tick',{circuit:CID}).then(res=>{
+        /* Guard epok: setiap POST /api/tick memajukan jam virtual server
+           1500 ms — respons tick yang kembali SETELAH sebuah perintah
+           (rantai sudah diganti clearTimeline) USANG dan tidak boleh
+           menumbuhkan rantai tick kedua (dulu: rantai berlipat → jam
+           virtual melaju berlipat → kedipan jauh lebih cepat). */
+        if(ep!==tlEpoch)return;
         if(res.horizon)HORIZON=res.horizon;
         LAST_MORE=!!res.hasMore;
         /* Sambung batch berikutnya TANPA membatalkan sisa timer batch ini
-           (keep=true) dan selaraskan mulai batch ke tepi horizon sebelumnya
-           (server selalu memajukan jam satu horizon penuh per tick) —
-           tanpa ini laju osilator terlihat ~1,4× lebih cepat & tersentak
-           di sambungan batch. */
-        playTimeline(res.events||[],(t0+HORIZON*speedF)-performance.now(),true);
+           (keep=true) — selaras ke nextBase (bukan ke saat-respons) agar
+           laju antarbatch selalu 1:1 dengan jam virtual. */
+        playTimeline(res.events||[],nextBase-performance.now(),true);
       }).catch(()=>{});
     },wait);
   }
@@ -955,6 +995,12 @@ function openMenu(node){
   const can=node.type==='SWITCH'||!!META.invert[node.type];
   invBtn.classList.toggle('dis',!can);
   invBtn.title=can?'':'Tidak berlaku untuk komponen ini';
+  const mf=document.getElementById('miFreq'); /* blok frekuensi khusus PULSE */
+  if(mf){
+    const isP=node.type==='PULSE';
+    mf.style.display=isP?'block':'none';
+    if(isP){const mv=document.getElementById('miHzVal');if(mv)mv.textContent=fmtHz(node.freq||2);}
+  }
   menu.classList.add('show');
   positionMenu(node);
 }
@@ -973,8 +1019,29 @@ function positionMenu(node){
   menu.style.visibility='';
 }
 function closeMenu(){if(!ctxNode)return;ctxNode=null;menu.classList.remove('show');}
+function stepFreq(n,d){
+  /* ubah frekuensi PULSE dari menu klik kanan / tekan lama: langkah 0,5 Hz,
+     rentang 0,5–20 (sama dengan slider inspektur). Menu TETAP terbuka
+     agar bisa menyetel beberapa kali berturut-turut. */
+  const f=Math.min(20,Math.max(0.5,Math.round(((n.freq||2)+d)*2)/2));
+  if(f===n.freq)return;
+  n.freq=f;
+  if(n.freqText)n.freqText.textContent=fmtHz(f);
+  const mv=document.getElementById('miHzVal');if(mv)mv.textContent=fmtHz(f);
+  if(selected&&selected.id===n.id&&selected.type==='PULSE'){
+    const hz=document.getElementById('puHz');if(hz)hz.textContent=fmtHz(f);
+    const rg=document.getElementById('puRange');if(rg)rg.value=String(f);
+  }
+  send('set_freq',{node:n.id,freq:f});
+  histCommit();
+}
 menu.addEventListener('pointerdown',e=>e.stopPropagation());
 menu.addEventListener('click',e=>{
+  const fb=e.target.closest('[data-freq]');
+  if(fb){ /* tombol − / + frekuensi: menu tetap terbuka */
+    if(ctxNode&&ctxNode.type==='PULSE')stepFreq(ctxNode,fb.dataset.freq==='up'?0.5:-0.5);
+    return;
+  }
   const b=e.target.closest('button');
   if(!b||b.classList.contains('dis'))return;
   const n=ctxNode;closeMenu();
@@ -1461,12 +1528,12 @@ const GUIDE_HTML=`
     <li><span class="no">01</span><span><b>Tarik</b> komponen dari panel ke kanvas — atau <b>ketuk</b> untuk menaruh di tengah.</span></li>
     <li><span class="no">02</span><span><b>Tarik garis</b> antar pin untuk menyambung.</span></li>
     <li><span class="no">03</span><span><b>Klik saklar</b> untuk mengirim sinyal 1.</span></li>
-    <li><span class="no">04</span><span><b>Klik kanan / tekan lama</b> untuk menu: hapus · invert.</span></li>
+    <li><span class="no">04</span><span><b>Klik kanan / tekan lama</b> untuk menu: hapus · invert · frekuensi (khusus PULSE).</span></li>
     <li><span class="no">05</span><span><b>Klik gerbang</b> untuk tabel kebenaran.</span></li>
     <li><span class="no">06</span><span><b>Scroll / cubit</b> untuk zoom — seret area kosong untuk menggeser kanvas.</span></li>
     <li><span class="no">07</span><span><b>Muat contoh</b> dari menu CONTOH untuk mulai cepat. Rangkaian tersimpan otomatis.</span></li>
     <li><span class="no">08</span><span><b>Salah taruh / salah sambung?</b> Tekan tombol <b>↶ ↷</b> di kanan bawah — urungkan & ulangi langkah (desktop: Ctrl+Z / Ctrl+Y).</span></li>
-    <li><span class="no">09</span><span><b>PULSE</b> membangkitkan denyut 0↔1 sendiri — pilih komponennya, lalu atur frekuensinya di panel ini.</span></li>
+    <li><span class="no">09</span><span><b>PULSE</b> membangkitkan denyut 0↔1 sendiri — atur frekuensinya lewat slider di panel ini atau tombol − / + di menu tekan lama.</span></li>
   </ol>
 </div>`;
 function renderInspector(){
@@ -1522,13 +1589,21 @@ function renderInspector(){
   const pr=document.getElementById('puRange');
   if(pr){
     pr.addEventListener('input',()=>{
+      /* selama digeser: perbarui label secara LOKAL saja. Dulu set_freq
+         dikirim pada setiap 'input' (puluhan perintah per detik saat
+         menggeser) — tiap respons menumbuhkan rantai /api/tick baru
+         (keep=false memutus rantai lama, tick in-flight menumbuhkan
+         rantai baru) sehingga jam virtual melaju berlipat dan denyut
+         PULSE tampil jauh lebih cepat dari frekuensinya. */
       const f=parseFloat(pr.value);
       selected.freq=f;
       const hz=document.getElementById('puHz');if(hz)hz.textContent=fmtHz(f);
       if(selected.freqText)selected.freqText.textContent=fmtHz(f);
-      send('set_freq',{node:selected.id,freq:f});
     });
-    pr.addEventListener('change',()=>histCommit()); /* satu entri riwayat per pelepasan */
+    pr.addEventListener('change',()=>{ /* sekali per pelepasan slider */
+      send('set_freq',{node:selected.id,freq:parseFloat(pr.value)});
+      histCommit(); /* satu entri riwayat per pelepasan */
+    });
   }
   syncCtrlLift(); /* tinggi sheet bisa berubah — posisi ikon kontrol disesuaikan */
 }
