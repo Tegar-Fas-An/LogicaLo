@@ -77,12 +77,12 @@ def create_circuit():
         return c
 
 
-def process_command(cid, cmd, args):
+def process_command(cid, cmd, args, vlag=0.0):
     with state_lock:
         c = get_circuit(cid) if cid else None
         if c is None:
             c = create_circuit()
-        res = c.run_command(str(cmd or ''), args or {})
+        res = c.run_command(str(cmd or ''), args or {}, vlag)
     if c.dirty:
         store.save(c.id, c.name, c.graph())
         c.dirty = False
@@ -174,7 +174,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/command':
                 res = process_command(str(body.get('circuit') or ''),
                                       str(body.get('cmd') or ''),
-                                      body.get('args') or {})
+                                      body.get('args') or {},
+                                      body.get('vlag'))
                 return self._send(200, res)
             if path == '/api/tick':
                 return self._send(200, process_tick(str(body.get('circuit') or '')))

@@ -526,20 +526,37 @@ const CID_KEY='logiclab_circuit';
 let CID=null,META={eq:{},invert:{},truth:{},presets:{}},LAST_MORE=false,HORIZON=1500;
 let q=Promise.resolve();          /* antrian perintah — menjamin urutan */
 const tlTimers=new Set();let tickTimer=null;   /* pemutar timeline event */
+let batchEndReal=0; /* real-time saat jendela tick terakhir SELESAI diputar
+                       (visual = jam server). Dipakai menghitung vlag. */
 let tlEpoch=0;   /* generasi rantai tick — clearTimeline() menaikkan epok;
                     respons /api/tick yang usang dibuang (lihat playTimeline) */
 function schedEv(fn,dt){const id=setTimeout(()=>{tlTimers.delete(id);fn();},Math.max(0,dt));tlTimers.add(id);}
+function cancelTickChain(){ /* batalkan rantai tick SAJA — timer denyut yang
+  tertunda dibiarkan hidup agar ritme PULSE tidak terputus tiap perintah */
+  if(tickTimer){clearTimeout(tickTimer);tickTimer=null;}
+  tlEpoch++; /* respons tick yang masih di jalan jadi usang */
+}
 function flashSaved(){
   const el=document.getElementById('statSrv');if(!el)return;
   el.classList.add('lit');el.textContent='SERVER PYTHON · TERSIMPAN ✓';
   setTimeout(()=>{el.classList.remove('lit');el.textContent='SERVER PYTHON · DB ✓';},1400);
 }
 function send(cmd,args){
-  const run=()=>post('/api/command',{circuit:CID,cmd,args:args||{}}).then(res=>{
+  const run=()=>post('/api/command',{circuit:CID,cmd,args:args||{},
+    /* vlag: seberapa jauh visual tertinggal di belakang jam server (ms
+       virtual) — server mengeksekusi perintah di titik yang SEDANG dilihat
+       pengguna, bukan di ujung jendela tick, sehingga denyut PULSE tidak
+       melompat tiap ada perintah lain (bug tekan-saklar-lain) */
+    vlag:(tlTimers.size>0||tickTimer!==null)
+      ?Math.max(0,Math.min(HORIZON,(batchEndReal-performance.now())/speedF))
+      :0}).then(res=>{
     if(res.circuitId){CID=res.circuitId;try{localStorage.setItem(CID_KEY,CID);}catch(_){/* abaikan */}}
     if(res.horizon)HORIZON=res.horizon;
     LAST_MORE=!!res.hasMore;
-    playTimeline(res.events||[]);
+    /* keep=true bila memang ada pemutaran berjalan: timer denyut tertunda
+       TETAP hidup dan batch jawaban (yang berangkat dari titik visual kini)
+       menyambung mulus ke grid yang sama */
+    playTimeline(res.events||[],0,tlTimers.size>0||tickTimer!==null);
     if(res.saved)flashSaved();
     return res;
   }).catch(err=>{toast('Server: '+err.message);});
@@ -555,11 +572,14 @@ function clearTimeline(){
   tlEpoch++; /* /api/tick yang masih di jalan otomatis jadi usang */
 }
 function playTimeline(events,pad,keep){
-  if(!keep)clearTimeline();
+  if(keep)cancelTickChain();else clearTimeline();
   const t0=performance.now();const padMs=Math.max(0,pad||0);
   for(const ev of events){
     schedEv(()=>applyServerEvent(ev),(ev.t*speedF)+padMs-(performance.now()-t0));
   }
+  /* ujung real-time jendela virtual ini — acuan vlag perintah berikutnya */
+  const nextBase=t0+padMs+HORIZON*speedF;
+  batchEndReal=nextBase;
   if(LAST_MORE){ /* masih ada event tertunda di server (osilator PULSE dsb.) */
     const ep=tlEpoch; /* rantai ini hanya sah selama epok tak berubah */
     /* BUG UTAMA "KEDIP LEBIH CEPAT DARI FREKUENSI": awal batch lanjutan
@@ -571,16 +591,16 @@ function playTimeline(events,pad,keep){
        batch lanjutan diselaraskan ke ujung grid batch ini (t0+pad+HORIZON)
        dan tick diminta tepat waktu (~450 ms sebelum batch berikutnya),
        sehingga laju pemutaran selalu 1:1 dengan jam virtual server. */
-    const nextBase=t0+padMs+HORIZON*speedF; /* awal batch berikutnya di garis waktu */
     const wait=Math.max(250,nextBase-performance.now()-450);
     tickTimer=setTimeout(()=>{
       tickTimer=null;
       post('/api/tick',{circuit:CID}).then(res=>{
         /* Guard epok: setiap POST /api/tick memajukan jam virtual server
            1500 ms — respons tick yang kembali SETELAH sebuah perintah
-           (rantai sudah diganti clearTimeline) USANG dan tidak boleh
-           menumbuhkan rantai tick kedua (dulu: rantai berlipat → jam
-           virtual melaju berlipat → kedipan jauh lebih cepat). */
+           (rantai sudah diganti cancelTickChain/clearTimeline) USANG dan
+           tidak boleh menumbuhkan rantai tick kedua (dulu: rantai
+           berlipat → jam virtual melaju berlipat → kedipan jauh lebih
+           cepat). */
         if(ep!==tlEpoch)return;
         if(res.horizon)HORIZON=res.horizon;
         LAST_MORE=!!res.hasMore;

@@ -572,9 +572,25 @@ class Circuit:
 
         raise ApiError(f'Perintah tidak dikenal: {cmd}')
 
-    def run_command(self, cmd, args):
-        """Jalankan perintah + majukan simulasi satu horizon."""
-        self.t0 = self.clock
+    def run_command(self, cmd, args, vlag=0.0):
+        """Jalankan perintah + majukan simulasi satu horizon.
+
+        `vlag` = ketertinggalan jam VISUAL klien terhadap jam server (ms
+        virtual, dipatok 0..HORIZON): klien masih memutar sisa jendela tick
+        kini sebagai timer terjadwal. Perintah dieksekusi pada
+        `clock - vlag` — titik yang SEDANG dilihat pengguna — lalu simulasi
+        dimajukan satu horizon dari sana. Dulu t0 = clock (ujung jendela
+        yang belum selesai diputar): tiap perintah (mis. menekan saklar
+        lain) membuat klien membuang timer denyutnya lalu memutar batch
+        jawaban dari "sekarang" → fase PULSE melompat, kabel ikut kedip
+        tak karuan. Event yang sudah ditembakkan tidak mungkin tertembak
+        ulang (sudah di-pop dari heap), jadi osilator tetap pada grid
+        virtualnya — tidak ada pergeseran fase, tidak ada dobel tembakan."""
+        try:
+            vlag = float(vlag)
+        except (TypeError, ValueError):
+            vlag = 0.0
+        self.t0 = self.clock - max(0.0, min(float(HORIZON_MS), vlag))
         res = self._apply_command(cmd, args)
         ev2, more = self.advance(self.t0 + HORIZON_MS)
         res['events'] = res.get('events', []) + ev2

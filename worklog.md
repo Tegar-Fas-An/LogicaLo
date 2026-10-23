@@ -427,3 +427,20 @@ Work Log:
 
 Stage Summary:
 - Simbol gelombang PULSE kini HIDUP: kuning vivid #EAB308 persis seperti saklar/kabel saat keluaran TINGGI, dan abu netral ink2 saat RENDAH — denyut warna 1:1 dengan timing mesin server (termasuk duty cycle ekstrem 0/100%). Biaya implementasi nol event baru; label frekuensi tetap abu netral. Saklar/lampu tak tersentuh.
+
+---
+Task ID: 2w
+Agent: Z.ai Code (main)
+Task: Bug dari pengguna — tiap menekan saklar yang TIDAK terhubung ke PULSE, kedipan pulse ikut rusak: kabel keluaran pulse kedip tak karuan dan objek pulse "tertahan kondisi terakhir".
+
+Work Log:
+- Akar masalah (bukan engine — osilator tetap di grid virtualnya): JEMBATAN KLIEN↔JAM SERVER. Setiap /api/tick memajukan jam virtual satu horizon penuh (1500 ms) padahal klien baru memutar sebagiannya di layar; perintah (toggle saklar) dieksekusi server pada `clock` = ujung jendela yang secara visual BELUM selesai diputar, lalu klien `clearTimeline()` (membuang timer denyut pulse tertunda → wave "tertahan kondisi terakhir") dan memutar batch jawaban dari "sekarang" → fase melompat 750–1950 ms tiap tekanan → kabel ikut kedip tak karuan.
+- Fix engine.py: run_command(cmd, args, vlag) — `vlag` = ketertinggalan visual klien (ms virtual, clamp 0..HORIZON); t0 = clock - vlag (eksekusi di titik yang SEDANG dilihat user); event yang sudah ditembakkan tak mungkin tertembak ulang (sudah di-pop dari heap) → tanpa geser fase, tanpa dobel tembakan.
+- Fix index.py: /api/command meneruskan body.vlag ke run_command.
+- Fix static/index.html: (1) batchEndReal global = ujung real-time jendela tick terakhir; (2) cancelTickChain() baru — membatalkan rantai tick SAJA (tickTimer + epok) tanpa membunuh timer denyut tertunda; (3) playTimeline(keep=true) kini cancelTickChain (bukan clearTimeline) + selalu mencatat batchEndReal; (4) send() mengirim vlag=(batchEndReal-now)/speedF (clamp 0..HORIZON, 0 bila tak ada pemutaran) dan memutar jawaban dgn keep=true bila pemutaran sedang berjalan — batch jawaban (berangkat dari titik visual kini) menyambung MULUS ke grid timer yang sama (terbukti: real(due) = now + (due-t_cmd)*speedF identik dengan grid timer lama).
+- Uji engine numerik: PULSE 2Hz duty50 + saklar tak tersambung; 5 toggle diselipkan (vlag 400/900/1500/0/600) → 82 transisi, interval unik = {250.0} PERSIS, selalu bergantian, tanpa duplikasi. (Dua "celah 3250ms" awal = bug pembukuan skrip uji sendiri yang lupa jendela add_node, bukan engine.)
+- Catatan lingkungan (pengingat 2k): restart mini-service HANYA bertahan dgn subshell `(bun run dev > server.log 2>&1 &)` dari shell persisten — setsid/nohup dibunuh antar panggilan; 502 Caddy = tanda server mati.
+- Verifikasi browser (1280×800): PULSE 2Hz + saklar tak tersambung + kabel PULSE→LAMPU; MutationObserver kelas node pulse; 3 tekanan saklar @1.8s/4.1s/6.3s → 77 transisi, SEMUA interval 249–303 ms (target 250/250), kelas selalu bergantian off/ON, tanpa celah/ledakan di sekitar ketiga tekanan. errors kosong; kanvas dibersihkan (0/0); browser ditutup. Screenshot upload/v-2w-pulse-stable.png.
+
+Stage Summary:
+- Menekan saklar mana pun (terhubung atau tidak) kini TIDAK lagi mengganggu denyut PULSE: fase, frekuensi, dan warna simbolnya terus mengalir mulus; kabel keluaran ikut stabil. Perbaikan menjangkau SEMUA perintah (toggle/invert/add/hapus/set_freq/undo) karena semuanya lewat jalur send() yang sama — ritme osilator kini kebal terhadap aktivitas pengguna.
