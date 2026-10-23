@@ -292,7 +292,10 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
   main{flex-direction:column}
   #canvasWrap{order:1}
   #palette{order:2;width:100%;flex-direction:row;border-right:0;border-top:2px solid var(--ink);
-    padding-bottom:env(safe-area-inset-bottom,0px)}
+    padding-bottom:env(safe-area-inset-bottom,0px);
+    /* di atas sheet INSTRUKSI (z 45): saat sheet ditarik turun untuk minimize,
+       sheet meluncur DI BALIK palet — tidak menutupi selector komponen */
+    position:relative;z-index:50}
   .p-head,.p-foot{display:none}
   #palScroller{overflow-y:hidden;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
   #palScroller::-webkit-scrollbar{display:none}

@@ -279,3 +279,21 @@ Work Log:
 
 Stage Summary:
 - Sheet INSTRUKSI mobile kini 40vh (lebih pendek) dan menutup ala bottom-sheet: tarik pegangan "-" ke bawah (>72px / >25% tinggi) untuk minimize, tarik pendek memantul kembali; ✕ disembunyikan di mobile; perilaku 2m (tidak menutup saat tap kanvas) & 2m2 (chip selalu sinkron) tetap utuh.
+
+---
+Task ID: 2o
+Agent: Z.ai Code (main)
+Task: Saat sheet INSTRUKSI ditarik turun (minimize), sheet menutupi selector komponen (palet) — palet harus tetap di atas.
+
+Work Log:
+- Akar masalah: di mobile, #palette adalah elemen statis TANPA position/z-index, sedangkan #inspector (sheet) position:absolute z-index:45 → saat drag-to-minimize (2n) menggeser sheet ke bawah melewati tepi palet, sheet meluncur DI ATAS chip SAKLAR/AND/OR/... dan menutupinya.
+- Fix (1 properti): di media mobile, #palette diberi position:relative;z-index:50 (+ komentar) — di atas sheet (45). Saat ditarik, sheet kini meluncur DI BALIK palet (efek bottom-sheet standar "masuk ke dock"), palet komponen selalu terbaca.
+- Verifikasi agent-browser mobile 390x780:
+  - Sheet dibuka, drag +150px TANPA dilepas → document.elementFromPoint di tengah palet mengenai DIV.pal-item (bukan sheet) → sheetCoversPalette:false; screenshot upload/v-2o-drag-behind-palette.png memperlihatkan chip palet tajam di atas tepi sheet.
+  - Lepas → sheet tertutup, chip ‹ INSTRUKSI kembali (flex).
+  - Tarik pendek 40px → pantul kembali (Y=0, tetap terbuka) — perilaku 2n utuh.
+  - Desktop 1280x800: palette z-index auto & position relative (bawaan lama), inspector auto — aturan mobile tidak bocor; sidebar normal. errors kosong; kanvas bersih; dev.log bersih.
+- Hanya static/index.html berubah (3 baris CSS media mobile).
+
+Stage Summary:
+- Layering mobile final: palet komponen (z 50) > sheet INSTRUKSI (z 45) > kanvas — menarik sheet turun kini menghilang di balik selector komponen, tidak pernah menutupinya.
