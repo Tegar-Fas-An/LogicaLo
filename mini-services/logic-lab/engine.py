@@ -25,7 +25,7 @@ MAX_EVENTS = 800
 MIN_DELAY_MS = 16
 
 NAMES = {
-    'SWITCH': 'SAKLAR',
+    'SWITCH': 'SAKLAR', 'PULSE': 'PULSE',
     'AND': 'AND', 'OR': 'OR', 'NOT': 'NOT', 'XOR': 'XOR',
     'XNOR': 'XNOR', 'NAND': 'NAND', 'NOR': 'NOR',
     'LAMP': 'LAMPU',
@@ -33,7 +33,7 @@ NAMES = {
 
 # jumlah pin masukan per tipe komponen
 TYPES = {
-    'SWITCH': 0, 'AND': 2, 'OR': 2, 'NOT': 1,
+    'SWITCH': 0, 'PULSE': 0, 'AND': 2, 'OR': 2, 'NOT': 1,
     'XOR': 2, 'XNOR': 2, 'NAND': 2, 'NOR': 2, 'LAMP': 1,
 }
 
@@ -80,17 +80,34 @@ EQ = {
     'NAND': 'Q = ¬(A · B)', 'NOR': 'Q = ¬(A + B)',
 }
 
+# ---- pembangkit pulsa (osilator) ----
+PULSE_MIN_HZ = 0.5
+PULSE_MAX_HZ = 20.0
+PULSE_DEFAULT_HZ = 2.0
+
+
+def clamp_freq(f):
+    """Jaga frekuensi pulsa pada rentang yang aman (Hz)."""
+    try:
+        f = float(f)
+    except (TypeError, ValueError):
+        f = PULSE_DEFAULT_HZ
+    return min(PULSE_MAX_HZ, max(PULSE_MIN_HZ, f))
+
 
 class ApiError(Exception):
     """Kesalahan permintaan dari klien."""
 
 
 def node_out(n):
-    return {
+    d = {
         'id': n['id'], 'type': n['type'], 'label': n['label'],
         'x': n['x'], 'y': n['y'], 'on': n['on'], 'out': n['out'],
         'inVals': list(n['inVals']), 'delay': round(n['delay'], 1),
     }
+    if n['type'] == 'PULSE':
+        d['freq'] = round(n.get('freq', PULSE_DEFAULT_HZ), 2)
+    return d
 
 
 def wire_out(w):
@@ -113,6 +130,7 @@ class Circuit:
         self.t0 = 0              # awal batch yang sedang diproses
         self.heap = []           # (due, seq, node_id, pin, value)
         self.seq = {}            # (node_id, pin) -> seq terbaru
+        self.pending = {}        # (node_id, pin) -> due event tertunda terakhir
         self.dirty = False       # perlu disimpan ke SQLite
 
     # ------------------------------------------------- utilitas
@@ -130,11 +148,50 @@ class Circuit:
 
     def schedule(self, node, pin, value, t):
         key = (node['id'], pin)
-        self.seq[key] = s = self.seq.get(key, 0) + 1
+        pend = self.pending.get(key)
+        if pend is not None and t <= pend + 1e-9:
+            # KOREKSI: event baru mendarat lebih awal/sama dari yang tertunda
+            # → yang lama usang (politik latest-wins, mis. reset pin saat
+            # disconnect/rewire). Ini satu-satunya kasus seq dinaikkan.
+            self.seq[key] = s = self.seq.get(key, 0) + 1
+        else:
+            # TRANSISI BERURUTAN (mis. denyut PULSE yang periodenya lebih
+            # pendek dari delay): due lebih belakang → BIARKAN sah. Dulu seq
+            # selalu dinaikkan sehingga denyut lebih rapat dari delay gerbang
+            # TERSAPU SEMUA (lampu tak pernah berkedip) — bug yang diperbaiki.
+            s = self.seq.get(key, 0)
+        self.pending[key] = t
         heapq.heappush(self.heap, (t, s, node['id'], pin, value))
 
     def _delay_of(self, node):
         return max(MIN_DELAY_MS, node['delay'])
+
+    # ------------------------------------------------- osilator PULSE
+    def _pulse_half_ms(self, node):
+        """Setengah periode pulsa (ms) — keluaran berubah tiap selang ini."""
+        return 500.0 / max(PULSE_MIN_HZ, node.get('freq', PULSE_DEFAULT_HZ))
+
+    def _schedule_pulse(self, node, t):
+        """Jadwalkan toggle keluaran berikutnya. Event osilator memakai
+        pin -1 (bukan pin masukan); seq per (node,-1) membuat event lama
+        otomatis usang saat frekuensi diubah / graph diganti."""
+        nv = 0 if node['out'] == 1 else 1
+        self.schedule(node, -1, nv, t)
+
+    def _fire_pulse(self, node, t, tr, val, events):
+        """Terapkan toggle keluaran PULSE + sebarkan ke kabel, lalu
+        jadwalkan toggle berikutnya (osilator tak pernah berhenti)."""
+        if node['out'] != val:
+            node['out'] = val
+            events.append({'t': tr, 'kind': 'out', 'node': node['id'], 'value': val})
+            for w in node['outWires']:
+                if w['value'] != val:
+                    w['value'] = val
+                    events.append({'t': tr, 'kind': 'wire', 'wire': w['id'], 'value': val})
+                    tgt = self.nodes.get(w['to'])
+                    if tgt is not None:
+                        self.schedule(tgt, w['toPin'], val, t + self._delay_of(tgt))
+        self._schedule_pulse(node, t + self._pulse_half_ms(node))
 
     # ------------------------------------------------- propagasi
     def advance(self, until):
@@ -145,8 +202,14 @@ class Circuit:
             node = self.nodes.get(nid)
             if node is None:
                 continue
-            if self.seq.get((nid, pin)) != s:
+            if self.seq.get((nid, pin), 0) != s:
                 continue                       # event usang (sudah digantikan)
+            if pin == -1:
+                # event osilator PEMBANGKIT PULSA (bukan pin masukan)
+                tr = round(max(0.0, t - self.t0), 1)
+                if node['type'] == 'PULSE':
+                    self._fire_pulse(node, t, tr, val, events)
+                continue
             if node['inVals'][pin] == val:
                 continue
             node['inVals'][pin] = val
@@ -199,7 +262,7 @@ class Circuit:
             src['outWires'].remove(w)
 
     # ------------------------------------------------- pembuatan node
-    def add_node(self, type_, x, y, label=None):
+    def add_node(self, type_, x, y, label=None, freq=None):
         if type_ not in TYPES:
             raise ApiError(f'Tipe komponen tidak dikenal: {type_}')
         n_in = TYPES[type_]
@@ -216,6 +279,11 @@ class Circuit:
             'inWires': [None] * n_in,
             'outWires': [],
         }
+        if type_ == 'PULSE':
+            node['freq'] = clamp_freq(freq if freq is not None else PULSE_DEFAULT_HZ)
+            self.nodes[node['id']] = node
+            self._schedule_pulse(node, self.t0 + self._pulse_half_ms(node))
+            return node
         self.nodes[node['id']] = node
         return node
 
@@ -254,7 +322,7 @@ class Circuit:
         if cmd == 'add_node':
             nd = self.add_node(str(args.get('type', '')),
                                float(args.get('x', 0)), float(args.get('y', 0)),
-                               args.get('label'))
+                               args.get('label'), args.get('freq'))
             self.dirty = True
             return {'node': node_out(nd), 'events': []}
 
@@ -275,6 +343,17 @@ class Circuit:
             self._send_output(node, ev)
             self.dirty = True
             return {'events': ev}
+
+        if cmd == 'set_freq':
+            node = self._node(args.get('node'))
+            if node['type'] != 'PULSE':
+                raise ApiError('Hanya PEMBANGKIT PULSA yang punya frekuensi')
+            node['freq'] = clamp_freq(args.get('freq'))
+            # event osilator lama otomatis usang (seq naik) — jadwalkan ulang
+            # dari sekarang dengan setengah periode yang baru
+            self._schedule_pulse(node, self.t0 + self._pulse_half_ms(node))
+            self.dirty = True
+            return {'node': node_out(node), 'events': []}
 
         if cmd == 'connect':
             src = self._node(args.get('from'))
@@ -379,15 +458,17 @@ class Circuit:
 
         if cmd == 'set_graph':
             # Ganti seluruh graph (dipakai UNDO/REDO klien). Parsing memakai
-            # from_graph agar validasi identik dengan pemulihan SQLite; state
-            # simulasi di-reset (heap/seq/kosong) karena topologi baru.
+            # from_graph agar validasi identik dengan pemulihan SQLite; heap &
+            # seq ikut diambil dari c2 karena from_graph menanam event osilator
+            # PULSE (jangan dibuang — kalau tidak, pulsa mati setelah undo).
             g = args.get('graph') or {}
             c2 = Circuit.from_graph(self.id, self.name, g)
             self.nodes = c2.nodes
             self.wires = c2.wires
             self._ctr = c2._ctr
-            self.heap = []
-            self.seq = {}
+            self.heap = c2.heap
+            self.seq = c2.seq
+            self.pending = c2.pending
             self.clock = 0
             self.t0 = 0
             self.dirty = True
@@ -445,6 +526,8 @@ class Circuit:
                 'inVals': vals, 'delay': float(nd.get('delay', 85) or 85),
                 'inWires': [None] * n_in, 'outWires': [],
             }
+            if t == 'PULSE':
+                node['freq'] = clamp_freq(nd.get('freq'))
             c.nodes[nid] = node
             m = re.fullmatch(r'n(\d+)', nid)
             if m:
@@ -472,6 +555,11 @@ class Circuit:
             if m:
                 mx = max(mx, int(m.group(1)))
         c._ctr = itertools.count(mx + 1)
+        # tanam event osilator untuk semua PEMBANGKIT PULSA agar pulsa
+        # langsung berdenyut setelah pemulihan SQLite / undo / set_graph
+        for n in c.nodes.values():
+            if n['type'] == 'PULSE':
+                c._schedule_pulse(n, c.t0 + c._pulse_half_ms(n))
         return c
 
 
@@ -479,7 +567,7 @@ def components_meta():
     """Metadata komponen untuk inspektur: persamaan, invert, tabel kebenaran."""
     truth = {}
     for t, n_in in TYPES.items():
-        if t in ('SWITCH', 'LAMP'):
+        if t in ('SWITCH', 'LAMP', 'PULSE'):
             continue
         rows = []
         for i in range(1 << n_in):

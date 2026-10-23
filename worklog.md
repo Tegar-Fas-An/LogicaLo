@@ -297,3 +297,27 @@ Work Log:
 
 Stage Summary:
 - Layering mobile final: palet komponen (z 50) > sheet INSTRUKSI (z 45) > kanvas — menarik sheet turun kini menghilang di balik selector komponen, tidak pernah menutupinya.
+
+---
+Task ID: 2p
+Agent: Z.ai Code (main)
+Task: Komponen baru PULSE (pembangkit pulsa) dengan frekuensi yang bisa disetel.
+
+Work Log:
+- Engine (engine.py):
+  - Tipe PULSE (0 masukan, 1 keluaran), konstanta PULSE_MIN/DEFAULT/MAX_HZ = 0.5/2/20 + clamp_freq(); NAMES/TYPES; node_out menyertakan freq khusus PULSE; components_meta skip PULSE di tabel kebenaran (hindari KeyError LOGIC).
+  - Osilator di heap event: pin terkodifikasi -1; _schedule_pulse menjadwalkan toggle keluaran berikutnya (setengah periode = 500/freq ms); _fire_pulse mengubah out, menyebar ke kabel (wire + pin tujuan), lalu menjadwalkan toggle berikutnya — /api/tick yang ada memutar timeline-nya (hasMore selalu benar saat ada PULSE).
+  - Perintah set_freq {node,freq}: clamp + jadwalkan ulang (event lama usang via seq) + dirty→SQLite.
+  - add_node menerima freq; from_graph membaca freq & menanam event osilator (pemulihan SQLite/undo langsung berdenyut); set_graph kini mengambil heap+seq+pending dari c2 (dulu heap di-nol-kan → pulsa mati setelah undo).
+  - BUG KRUSIAL DITEMUKAN & DIPERBAIKI (menyangkut SEMUA propagasi): guard seq per-pin politik latest-wins selalu membatalkan event tertunda saat event baru dijadwalkan — denyut yang periodenya lebih pendek dari delay gerbang (mis. 8 Hz = 62,5ms < delay 85ms) TERSAPU SEMUA sehingga lampu tak pernah berkedip. Baru: schedule() hanya membatalkan event lama bila event baru mendarat LEBIH AWAL/SAMA (koreksi, mis. reset pin saat disconnect/rewire); transisi berurutan ber-due lebih belakang tetap sah. Guard dibandingkan dengan default 0 (dulu None != 0 mematikan semua event). Setelah fix: pin event berselang-seling 1/0 tepat tiap setengah periode; akurasi 0,5/2/10/20 Hz → 1/6/30/60 out per 1,5s (persis).
+- Klien (static/index.html):
+  - TYPES/nodeGeom/ORDER (PULSE posisi ke-2 palet), gambar node: kotak + gelombang kotak hijau + label "2 Hz" (fmtHz, desimal koma), miniSymbol palet (+kelas .mw), CSS .pu-* + slider #insBody input[type=range].
+  - buildNode menyimpan freq; snapGraph menyertakan freq (undo/redo menyetel ulang frekuensi); renderInspector cabang PULSE: slider 0,5-20 Hz + KELUARAN live (refreshInspectorLive) + commit riwayat pada event 'change' (satu entri per pelepasan slider); menu tekan-lama otomatis hanya HAPUS (bukan invert).
+  - Pemutar timeline: tlTimers → Set + schedEv (self-cleanup); playTimeline(events,pad,keep) — batch lanjutan dari /api/tick kini TIDAK lagi membatalkan sisa timer batch sebelumnya dan mulai diselaraskan ke tepi horizon (server memajukan jam satu horizon penuh per tick) — tanpa ini laju osilator tampak ~1,4× lebih cepat & tersentak di sambungan batch.
+  - kickClock() pasca /api/session bila graph pemulihan memuat PULSE (respons sesi tak membawa timeline); panduan poin 09.
+- Verifikasi: curl API (add/tick/set_freq/autosave ✓, 10 Hz = 30 out/1,5s persis); browser desktop 1280x800: taruh PULSE dari palet (label "2 Hz"), sambung PULSE→LAMPU via drag pin (kabel 1), sampling pin: 5 transisi/1,35s = 2 Hz ✓; slider → 8 Hz: label node & inspektur ikut, sampling rapat 20ms → 19 transisi/1,21s = 15,7/s ≈ 8 Hz ✓; LAMPU berkedip sinkron 20/1,25s ✓; undo → 2 Hz, redo → 8 Hz; reload → PULSE+LAMPU+kabel pulih dari SQLite, frekuensi 8 Hz, denyut otomatis jalan (kickClock) ✓; palet mobile memuat PULSE; errors kosong; dev.log bersih (hanya SIGTERM restart yang disengaja); kanvas dibersihkan.
+- Artefak: engine.py, static/index.html, screenshot upload/v-2p-pulse.png. Server di-restart (pid baru; subshell (bun run dev &) — pola 2k).
+
+Stage Summary:
+- PULSE = sumber clock 0,5-20 Hz (default 2 Hz) yang selalu berdenyut; frekuensi disetel lewat slider di panel INSTRUKSI; tersimpan di SQLite, ikut undo/redo, dan berdenyut otomatis setelah reload.
+- Perbaikan engine yang ikut: (1) politik antrean event dari latest-wins menjadi supersede-hanya-jika-lebih-awal — sinyal lebih rapat dari delay gerbang kini merambat (juga menguntungkan rangkaian cepat lain); (2) heap/seq/pending dipertahankan pada set_graph agar osilator hidup setelah undo; (3) klien menyambung batch tick tanpa memotong batch sebelumnya + selaras tepi horizon (laju visual setia pada frekuensi).

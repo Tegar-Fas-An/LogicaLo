@@ -157,6 +157,12 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .sw-body{fill:var(--panel);stroke:var(--ink);stroke-width:2}
 .sw-track{stroke:var(--line2);stroke-width:2;stroke-linecap:round}
 .sw-lab{font-size:10px;fill:var(--ink2);text-anchor:middle;pointer-events:none}
+/* pembangkit pulsa */
+.pu-body{fill:var(--panel);stroke:var(--ink);stroke-width:2}
+.pu-wave{fill:none;stroke:var(--accent-deep);stroke-width:2.2;stroke-linejoin:round}
+.pu-freq{font-family:'IBM Plex Mono',monospace;font-size:9px;font-weight:700;fill:var(--accent-deep);text-anchor:middle;pointer-events:none}
+#insBody input[type=range]{width:100%;accent-color:var(--accent-deep);margin:8px 0 2px}
+.pu-scale{display:flex;justify-content:space-between;font-size:8.5px;letter-spacing:.08em;color:var(--ink2);margin-bottom:10px}
 .sw-knob{transition:transform .16s cubic-bezier(.3,1.4,.5,1);pointer-events:none}
 .sw-knobc{fill:var(--paper);stroke:var(--ink);stroke-width:2}
 .node.on .sw-knobc{fill:var(--on)}
@@ -277,6 +283,7 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
 .ml{font-family:'IBM Plex Mono',monospace;font-size:12px;fill:var(--ink2);text-anchor:middle}
 .mb2{stroke:var(--ink);stroke-width:2.4}
 .mp{fill:var(--paper);stroke:var(--ink);stroke-width:2}
+.mw{fill:none;stroke:var(--accent-deep);stroke-width:2.4;stroke-linejoin:round}
 .mc{fill:var(--paper);stroke:#A8A18C;stroke-width:2.4}
 .mx{stroke:#A8A18C;stroke-width:2}
 
@@ -467,7 +474,8 @@ async function post(path,body){
 const CID_KEY='logiclab_circuit';
 let CID=null,META={eq:{},invert:{},truth:{},presets:{}},LAST_MORE=false,HORIZON=1500;
 let q=Promise.resolve();          /* antrian perintah — menjamin urutan */
-let tlTimers=[],tickTimer=null;   /* pemutar timeline event */
+const tlTimers=new Set();let tickTimer=null;   /* pemutar timeline event */
+function schedEv(fn,dt){const id=setTimeout(()=>{tlTimers.delete(id);fn();},Math.max(0,dt));tlTimers.add(id);}
 function flashSaved(){
   const el=document.getElementById('statSrv');if(!el)return;
   el.classList.add('lit');el.textContent='SERVER PYTHON · TERSIMPAN ✓';
@@ -488,22 +496,27 @@ function send(cmd,args){
 function moveSync(n){ /* posisi tidak memengaruhi logika — kirim di luar antrian */
   post('/api/command',{circuit:CID,cmd:'move_node',args:{node:n.id,x:n.x,y:n.y}}).catch(()=>{});
 }
-function clearTimeline(){tlTimers.forEach(clearTimeout);tlTimers=[];if(tickTimer){clearTimeout(tickTimer);tickTimer=null;}}
-function playTimeline(events){
-  clearTimeline();
-  const t0=performance.now();
+function clearTimeline(){tlTimers.forEach(clearTimeout);tlTimers.clear();if(tickTimer){clearTimeout(tickTimer);tickTimer=null;}}
+function playTimeline(events,pad,keep){
+  if(!keep)clearTimeline();
+  const t0=performance.now();const padMs=Math.max(0,pad||0);
   for(const ev of events){
-    const dt=Math.max(0,(ev.t*speedF)-(performance.now()-t0));
-    tlTimers.push(setTimeout(()=>applyServerEvent(ev),dt));
+    schedEv(()=>applyServerEvent(ev),(ev.t*speedF)+padMs-(performance.now()-t0));
   }
-  if(LAST_MORE){ /* masih ada event tertunda di server (mis. osilator) */
+  if(LAST_MORE){ /* masih ada event tertunda di server (osilator PULSE dsb.) */
     const lastT=events.length?events[events.length-1].t:0;
     const wait=Math.max(250,(Math.min(Math.max(lastT,0),HORIZON)*0.7)*speedF);
     tickTimer=setTimeout(()=>{
+      tickTimer=null;
       post('/api/tick',{circuit:CID}).then(res=>{
         if(res.horizon)HORIZON=res.horizon;
         LAST_MORE=!!res.hasMore;
-        playTimeline(res.events||[]);
+        /* Sambung batch berikutnya TANPA membatalkan sisa timer batch ini
+           (keep=true) dan selaraskan mulai batch ke tepi horizon sebelumnya
+           (server selalu memajukan jam satu horizon penuh per tick) —
+           tanpa ini laju osilator terlihat ~1,4× lebih cepat & tersentak
+           di sambungan batch. */
+        playTimeline(res.events||[],(t0+HORIZON*speedF)-performance.now(),true);
       }).catch(()=>{});
     },wait);
   }
@@ -546,6 +559,7 @@ const view={x:0,y:0,k:1};
 
 const TYPES={
   SWITCH:{name:'SAKLAR',inputs:0},
+  PULSE:{name:'PULSE',inputs:0},
   AND:{name:'AND',inputs:2},  OR:{name:'OR',inputs:2},
   NOT:{name:'NOT',inputs:1},  XOR:{name:'XOR',inputs:2},
   XNOR:{name:'XNOR',inputs:2},
@@ -566,12 +580,14 @@ const SYM={
 };
 function nodeGeom(type){
   if(type==='SWITCH')return{w:56,h:52,inY:[],outX:56,outY:26};
+  if(type==='PULSE')return{w:46,h:52,inY:[],outX:56,outY:26};
   if(type==='LAMP')return{w:38,h:36,inY:[18],outX:null,outY:null};
   if(type==='NOT')return{w:50,h:40,inY:[20],outX:50,outY:20};
   const s=SYM[type];return{w:s.outX,h:62,inY:[20,42],outX:s.outX,outY:31};
 }
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const pad=n=>String(n).padStart(2,'0');
+const fmtHz=f=>((Math.round(f*10)/10).toString().replace('.',','))+' Hz';
 const mobileMode=()=>matchMedia('(max-width:820px)').matches;
 function el(tag,attrs,parent){
   const n=document.createElementNS(NS,tag);
@@ -661,6 +677,7 @@ function buildNode(d){
     on:!!d.on,
     out:d.out||0,
     delay:d.delay||85,
+    freq:d.freq||2,
     inVals:(d.inVals||Array(t.inputs).fill(0)).slice(0,t.inputs),
     inWires:Array(t.inputs).fill(null),outWires:[],
     pinEls:[],outPin:null,knob:null,el:null
@@ -699,6 +716,14 @@ function buildNodeEl(node){
     kn.style.transform=`translate(17px, ${node.on?14:38}px)`;
     el('circle',{class:'sw-knobc',r:7.5},kn);
     node.knob=kn;
+    el('line',{class:'stub',x1:46,y1:26,x2:56,y2:26},inner);
+  }else if(node.type==='PULSE'){
+    /* PEMBANGKIT PULSA: kotak + simbol gelombang kotak + label frekuensi */
+    el('rect',{class:'pu-body',x:0,y:0,width:46,height:52,rx:3},inner);
+    el('path',{class:'pu-wave',d:'M8 34 h6 V18 h7 v16 h7 V18 h7 v16 h3'},inner);
+    const ft=el('text',{class:'pu-freq',x:23,y:46},inner);
+    ft.textContent=fmtHz(node.freq||2);
+    node.freqText=ft;
     el('line',{class:'stub',x1:46,y1:26,x2:56,y2:26},inner);
   }else if(node.type==='LAMP'){
     el('line',{class:'stub',x1:0,y1:18,x2:9,y2:18},inner);
@@ -1146,7 +1171,7 @@ function snapGraph(){
   return JSON.stringify({
     nodes:[...gates.values()].map(n=>({id:n.id,type:n.type,label:n.label,
       x:Math.round(n.x),y:Math.round(n.y),on:!!n.on,out:n.out||0,
-      inVals:n.inVals.slice(),delay:n.delay||85})),
+      inVals:n.inVals.slice(),delay:n.delay||85,freq:n.freq})),
     wires:[...wires.values()].map(w=>({id:w.id,from:w.from,to:w.to,toPin:w.toPin,value:w.value||0}))
   });
 }
@@ -1216,7 +1241,7 @@ const palPrev=document.getElementById('palPrev');
 const palNext=document.getElementById('palNext');
 const palProg=document.getElementById('palProg');
 const palProgBar=document.getElementById('palProgBar');
-const ORDER=['SWITCH','AND','OR','NOT','XOR','XNOR','NAND','NOR','LAMP'];
+const ORDER=['SWITCH','PULSE','AND','OR','NOT','XOR','XNOR','NAND','NOR','LAMP'];
 
 function palMax(){return mobileMode()?palScroller.scrollWidth-palScroller.clientWidth:palScroller.scrollHeight-palScroller.clientHeight;}
 function palPos(){return mobileMode()?palScroller.scrollLeft:palScroller.scrollTop;}
@@ -1254,6 +1279,7 @@ palNext.addEventListener('click',()=>palScrollBy(palScroller.clientWidth*0.65));
 
 function miniSymbol(type){
   if(type==='SWITCH')return `<svg viewBox="-3 -2 64 58" class="msvg"><rect class="mb" x="0" y="0" width="46" height="52" rx="3"/><line class="mt" x1="17" y1="12" x2="17" y2="40"/><circle class="mk" cx="17" cy="14" r="7.5"/><text class="ml" x="34" y="19">1</text><text class="ml" x="34" y="45">0</text><line class="mb2" x1="46" y1="26" x2="56" y2="26"/><circle class="mp" cx="56" cy="26" r="3.5"/></svg>`;
+  if(type==='PULSE')return `<svg viewBox="-3 -2 64 58" class="msvg"><rect class="mb" x="0" y="0" width="46" height="52" rx="3"/><path class="mw" d="M8 34 h6 V18 h7 v16 h7 V18 h7 v16 h3"/><text class="ml" x="23" y="47" font-size="10">Hz</text><line class="mb2" x1="46" y1="26" x2="56" y2="26"/><circle class="mp" cx="56" cy="26" r="3.5"/></svg>`;
   if(type==='LAMP')return `<svg viewBox="-4 2 50 34" class="msvg"><line class="mb2" x1="0" y1="18" x2="8" y2="18"/><circle class="mc" cx="21" cy="18" r="12.5"/><line class="mx" x1="14.7" y1="11.7" x2="27.3" y2="24.3"/><line class="mx" x1="14.7" y1="24.3" x2="27.3" y2="11.7"/><circle class="mp" cx="0" cy="18" r="3.5"/></svg>`;
   const s=SYM[type];
   return `<svg viewBox="-13 -5 88 72" class="msvg">
@@ -1440,6 +1466,7 @@ const GUIDE_HTML=`
     <li><span class="no">06</span><span><b>Scroll / cubit</b> untuk zoom — seret area kosong untuk menggeser kanvas.</span></li>
     <li><span class="no">07</span><span><b>Muat contoh</b> dari menu CONTOH untuk mulai cepat. Rangkaian tersimpan otomatis.</span></li>
     <li><span class="no">08</span><span><b>Salah taruh / salah sambung?</b> Tekan tombol <b>↶ ↷</b> di kanan bawah — urungkan & ulangi langkah (desktop: Ctrl+Z / Ctrl+Y).</span></li>
+    <li><span class="no">09</span><span><b>PULSE</b> membangkitkan denyut 0↔1 sendiri — pilih komponennya, lalu atur frekuensinya di panel ini.</span></li>
   </ol>
 </div>`;
 function renderInspector(){
@@ -1463,6 +1490,14 @@ function renderInspector(){
       <button class="btn wide" id="insTgl">ALIH SAKLAR</button>
       <p class="ins-note" style="margin-top:10px">Klik saklarnya langsung di kanvas juga bisa — satu ketukan berarti satu alihan. Menu tekan lama juga punya pilihan INVERT.</p>
     </div>`;
+  }else if(t==='PULSE'){
+    html+=`<div class="ins-sec">
+      <div class="ins-row"><span>FREKUENSI</span><b id="puHz" class="lit">${fmtHz(selected.freq||2)}</b></div>
+      <input id="puRange" type="range" min="0.5" max="20" step="0.5" value="${selected.freq||2}" aria-label="Frekuensi pulsa">
+      <div class="pu-scale"><span>0,5 Hz</span><span>20 Hz</span></div>
+      <div class="ins-row"><span>KELUARAN</span><b id="puOut">${selected.out===1?'1 (TINGGI)':'0 (RENDAH)'}</b></div>
+      <p class="ins-note" style="margin-top:10px">Keluaran otomatis bergantian 0↔1 sesuai kecepatan yang disetel. Sambungkan pinnya ke LAMPU atau gerbang, lalu geser slider untuk mempercepat/melambatkan denyut.</p>
+    </div>`;
   }else if(t==='LAMP'){
     const v=selected.inVals[0];
     html+=`<div class="ins-sec">
@@ -1484,6 +1519,17 @@ function renderInspector(){
   document.getElementById('insDel').addEventListener('click',()=>deleteNode(selected));
   const tg=document.getElementById('insTgl');
   if(tg)tg.addEventListener('click',()=>toggleSwitch(selected));
+  const pr=document.getElementById('puRange');
+  if(pr){
+    pr.addEventListener('input',()=>{
+      const f=parseFloat(pr.value);
+      selected.freq=f;
+      const hz=document.getElementById('puHz');if(hz)hz.textContent=fmtHz(f);
+      if(selected.freqText)selected.freqText.textContent=fmtHz(f);
+      send('set_freq',{node:selected.id,freq:f});
+    });
+    pr.addEventListener('change',()=>histCommit()); /* satu entri riwayat per pelepasan */
+  }
   syncCtrlLift(); /* tinggi sheet bisa berubah — posisi ikon kontrol disesuaikan */
 }
 function refreshInspectorLive(){
@@ -1496,6 +1542,11 @@ function refreshInspectorLive(){
   if(selected.type==='SWITCH'){
     const s=insBody.querySelector('#swStat');
     if(s){s.textContent=selected.on?'1 (ON)':'0 (OFF)';s.classList.toggle('lit',selected.on);}
+    return;
+  }
+  if(selected.type==='PULSE'){
+    const s=insBody.querySelector('#puOut');
+    if(s){s.textContent=selected.out===1?'1 (TINGGI)':'0 (RENDAH)';s.classList.toggle('lit',selected.out===1);}
     return;
   }
   insBody.querySelectorAll('tr[data-bits]').forEach(tr=>{
@@ -1580,6 +1631,17 @@ renderInspector();
 refreshStats();
 updatePalScrollUI();
 requestAnimationFrame(updatePalScrollUI);
+/* bila graph pemulihan memuat osilator PULSE, mulai rantai tick agar
+   denyut langsung dianimasikan (respons /api/session tidak membawa timeline) */
+function kickClock(){
+  if([...gates.values()].some(n=>n.type==='PULSE')){
+    post('/api/tick',{circuit:CID}).then(res=>{
+      if(res.horizon)HORIZON=res.horizon;
+      LAST_MORE=!!res.hasMore;
+      playTimeline(res.events||[]);
+    }).catch(()=>{});
+  }
+}
 /* sesi: pulihkan rangkaian terakhir dari server (SQLite) */
 (async()=>{
   try{
@@ -1589,6 +1651,7 @@ requestAnimationFrame(updatePalScrollUI);
     if(s.meta)META=Object.assign(META,s.meta);
     const hasG=s.graph&&s.graph.nodes&&s.graph.nodes.length;
     rebuildAll(s.graph||{nodes:[],wires:[]},!!hasG);
+    if(hasG)kickClock();
     if(hasG)setTimeout(()=>toast('Rangkaian terakhir dipulihkan dari server (SQLite).'),900);
   }catch(err){
     toast('Tidak dapat menghubungi server simulasi Python — '+err.message);
