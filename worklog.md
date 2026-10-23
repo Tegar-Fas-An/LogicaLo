@@ -410,3 +410,20 @@ Work Log:
 
 Stage Summary:
 - Terbukti di tingkat piksel: kuning simbol PULSE = kuning knob saklar = kuning kabel nyala, semuanya #EAB308 persis. Bila user masih melihat oranye pucat, penyebabnya hampir pasti tab lama yang belum di-refresh (render pra-2t); bila setelah refresh masih terasa "lebih pucat", itu efek optik garis tipis 2.2px vs bidang knob terisi — opsional bisa ditebalkan stroke gelombang atas persetujuan user.
+
+---
+Task ID: 2v
+Agent: Z.ai Code (main)
+Task: Permintaan pengguna — buat warna simbol PULSE berganti-ganti mengikuti nyala/mati keluarannya. User minta dinilai dulu apakah terlalu berat; bila berat, tolak tanpa proses. (Diagnosis user atas keluhan 2u: knob saklar punya pinggiran hitam → ilusi optik; disetujui.)
+
+Work Log:
+- Penilaian beban: TIDAK berat — server SUDAH mengirim event 'out' tiap toggle untuk mengedipkan pin; implementasi hanya menumpang classList.toggle di event yang sama (O(1) per toggle, nol event baru, nol polling baru). Diputuskan lanjut.
+- Edit static/index.html tiga titik:
+  1) CSS: .pu-wave default stroke var(--ink2) (mati = abu netral, senada label) + rule baru .node-pulse.on .pu-wave{stroke:var(--on)} (nyala = kuning vivid #EAB308, identik saklar/kabel). Tanpa transition — swap instan supaya setia pada timing mesin (di frekuensi tinggi transition malah membuat warna tak pernah sampai).
+  2) playTimeline case 'out': tambah if(n.type==='PULSE')n.el.classList.toggle('on',ev.value===1) — jalur utama denyut.
+  3) buildNodeEl blok pemulihan visual: if(node.type==='PULSE'&&node.out===1)g.classList.add('on') — menutup reload/undo-redo/rebuild (out dari snapshot/graph).
+- Audit kebocoran: semua rule .node.on eksisting spesifik (.sw-knobc, .lamp-*) — class 'on' pada node pulse tidak memicu efek samping.
+- Verifikasi agent-browser (1280×800): taruh PULSE (drag sintetis); polling 2,1 dtk (25 ms interval) → class berganti node node-pulse selected ⇄ node node-pulse selected on, stroke berganti rgb(111,123,102) ⇄ rgb(234,179,8) — dua keadaan terbukti. Tempo 0,5× → tangkap fase: upload/v-2v-pulse-on.png (wave KUNING 188 px terukur + pin kuning + inspektur KELUARAN 1 (TINGGI)) dan upload/v-2v-pulse-off.png (wave ABU 180 px terukur); sampling PIL terpisah per fase, tak tercampur. errors kosong; kanvas dibersihkan (nodes=0 wires=0); browser ditutup.
+
+Stage Summary:
+- Simbol gelombang PULSE kini HIDUP: kuning vivid #EAB308 persis seperti saklar/kabel saat keluaran TINGGI, dan abu netral ink2 saat RENDAH — denyut warna 1:1 dengan timing mesin server (termasuk duty cycle ekstrem 0/100%). Biaya implementasi nol event baru; label frekuensi tetap abu netral. Saklar/lampu tak tersentuh.

@@ -159,9 +159,10 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .sw-lab{font-size:10px;fill:var(--ink2);text-anchor:middle;pointer-events:none}
 /* pembangkit pulsa */
 .pu-body{fill:var(--panel);stroke:var(--ink);stroke-width:2}
-/* simbol pulsa kuning VIVID — persis warna aktif saklar/kabel saat nyala
-   (dulu hijau --accent-deep, lalu --on-deep yang tampak oranye pucat) */
-.pu-wave{fill:none;stroke:var(--on);stroke-width:2.2;stroke-linejoin:round}
+/* simbol pulsa ikut keadaan keluaran: RENDAH = abu netral, TINGGI = kuning vivid
+   yang PERSIS sama dengan saklar/kabel saat nyala (dulu hijau, lalu kuning statis) */
+.pu-wave{fill:none;stroke:var(--ink2);stroke-width:2.2;stroke-linejoin:round}
+.node-pulse.on .pu-wave{stroke:var(--on)}
 .pu-freq{font-family:'IBM Plex Mono',monospace;font-size:9px;font-weight:700;fill:var(--ink2);text-anchor:middle;pointer-events:none}
 #insBody input[type=range]{width:100%;accent-color:var(--accent-deep);margin:8px 0 2px}
 
@@ -605,6 +606,8 @@ function applyServerEvent(ev){
       if(!n)return;
       n.out=ev.value;
       if(n.outPin)n.outPin.classList.toggle('on',ev.value===1);
+      /* PULSE: gelombang simbol ikut nyala/mati (menumpang event yang sama — murah) */
+      if(n.type==='PULSE')n.el.classList.toggle('on',ev.value===1);
       break;
     }
     case 'wire':{
@@ -839,6 +842,7 @@ function buildNodeEl(node){
   /* pulihkan keadaan visual bila elemen dibangun ulang saat sudah menerima sinyal */
   if(node.type==='LAMP'&&node.inVals[0]===1)g.classList.add('on');
   if(node.type==='SWITCH'&&node.on)g.classList.add('on');
+  if(node.type==='PULSE'&&node.out===1)g.classList.add('on');
 
   g.addEventListener('pointerdown',e=>{
     if(e.pointerType==='mouse'&&e.button!==0)return;
