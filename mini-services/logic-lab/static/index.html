@@ -141,13 +141,24 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .node.pulse .ninner{animation:npulse .32s ease}
 @keyframes npulse{0%{transform:scale(1)}45%{transform:scale(1.08)}100%{transform:scale(1)}}
 .gbody{fill:var(--panel);stroke:var(--ink);stroke-width:2;stroke-linejoin:round}
-.stub{stroke:var(--ink);stroke-width:2}
 .bub{fill:var(--paper);stroke:var(--ink);stroke-width:2}
 .nlab{font-size:9px;letter-spacing:.2em;fill:var(--ink2);pointer-events:none;text-anchor:middle}
-.pin{fill:var(--paper);stroke:var(--ink);stroke-width:1.7;cursor:crosshair}
-.pin.empty{stroke:#A8A18C;stroke-dasharray:2.6 2.4}
-.pin.on{fill:var(--on)}
-.pin.drop{stroke:var(--accent);fill:rgba(47,158,91,.25);r:7.5px}
+/* TERMINAL KOMPONEN ALA PROTEUS/LTSPICE: TIDAK ada buletan permanen —
+   terminal hanyalah garis lurus dari badan komponen. Titik hitam kecil
+   HANYA muncul saat dibutuhkan (kursor mendekat, kabel ditarik ke
+   dekatnya, atau jadi kandidat pasang) lalu hilang lagi; kabel selalu
+   terlihat menyatu dengan ujung garis. Sinyal TINGGI ditandai warna
+   garis terminal, bukan buletan. */
+.pin{cursor:crosshair}
+.pin-hit{fill:none;pointer-events:all;cursor:crosshair}
+.pin-stub{stroke:var(--ink);stroke-width:2}
+.pin.empty .pin-stub{stroke:var(--ink2)}   /* belum tersambung: pucat */
+.pin.on .pin-stub{stroke:var(--on)}        /* sinyal TINGGI: kuning vivid */
+.pin-dot{fill:var(--ink);stroke:none;opacity:0;pointer-events:none;transition:opacity .13s ease,r .13s ease}
+.pin:hover .pin-dot{opacity:1}              /* desktop: kursor mendekat */
+.pin.src .pin-dot{opacity:1}                /* titik yang dipegang saat menarik */
+.pin.near .pin-dot{opacity:.9}              /* menarik kabel mendekat (desktop+mobile) */
+.pin.drop .pin-dot{opacity:1;r:4.4;fill:var(--paper);stroke:var(--ink);stroke-width:1.4} /* kandidat pasang: cincin monokrom */
 .selrect{fill:rgba(47,158,91,.05);stroke:var(--accent);stroke-width:1.3;stroke-dasharray:5 3;
   display:none;pointer-events:none}
 .nhit{fill:none;pointer-events:all}
@@ -307,7 +318,6 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
 .mt{stroke:var(--line2);stroke-width:2.4;stroke-linecap:round}
 .ml{font-family:'IBM Plex Mono',monospace;font-size:12px;fill:var(--ink2);text-anchor:middle}
 .mb2{stroke:var(--ink);stroke-width:2.4}
-.mp{fill:var(--paper);stroke:var(--ink);stroke-width:2}
 .mw{fill:none;stroke:var(--ink2);stroke-width:2.4;stroke-linejoin:round}
 .mc{fill:var(--paper);stroke:#A8A18C;stroke-width:2.4}
 .mx{stroke:#A8A18C;stroke-width:2}
@@ -365,7 +375,7 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
   #chipCounts{display:block}
   #zoomCtrl{bottom:calc(46px + env(safe-area-inset-bottom,0px));z-index:50}
   #toast{bottom:124px}
-  .pin{r:6.5px}
+  .pin-hit{r:12px} /* target sentuh lebih luas di mobile */
 }
 @media (max-width:560px){
   .hdr-lab{display:none}
@@ -677,21 +687,24 @@ const TYPES={
 /* evaluasi gerbang, persamaan & tabel kebenaran kini dihitung di SERVER —
    diterima dari /api/session melalui META.eq, META.truth, META.invert */
 /* geometri simbol skematik (koordinat lokal node) */
+/* outStub = panjang garis terminal sisi keluaran (dulu pin bulat langsung
+   menempel badan/bubble — kini ada jarak garis ala Proteus/LTspice) */
 const SYM={
-  AND:{body:'M4 0 L26 0 A31 31 0 0 1 26 62 L4 62 Z',stub:4,outX:57},
-  NAND:{body:'M4 0 L26 0 A31 31 0 0 1 26 62 L4 62 Z',stub:4,bubble:[62,31],outX:67},
-  OR:{body:'M2 0 Q18 31 2 62 Q34 62 56 31 Q34 0 2 0 Z',stub:10,outX:56},
-  NOR:{body:'M2 0 Q18 31 2 62 Q34 62 56 31 Q34 0 2 0 Z',stub:10,bubble:[61,31],outX:66},
-  XOR:{body:'M2 0 Q18 31 2 62 Q34 62 56 31 Q34 0 2 0 Z',extra:'M-6 0 Q10 31 -6 62',stub:10,outX:56},
-  XNOR:{body:'M2 0 Q18 31 2 62 Q34 62 56 31 Q34 0 2 0 Z',extra:'M-6 0 Q10 31 -6 62',stub:10,bubble:[61,31],outX:66},
-  NOT:{body:'M4 2 L40 20 L4 38 Z',stub:4,bubble:[45,20],outX:50}
+  AND:{body:'M4 0 L26 0 A31 31 0 0 1 26 62 L4 62 Z',stub:4,outX:57,outStub:9},
+  NAND:{body:'M4 0 L26 0 A31 31 0 0 1 26 62 L4 62 Z',stub:4,bubble:[62,31],outX:67,outStub:8},
+  OR:{body:'M2 0 Q18 31 2 62 Q34 62 56 31 Q34 0 2 0 Z',stub:10,outX:56,outStub:9},
+  NOR:{body:'M2 0 Q18 31 2 62 Q34 62 56 31 Q34 0 2 0 Z',stub:10,bubble:[61,31],outX:66,outStub:8},
+  XOR:{body:'M2 0 Q18 31 2 62 Q34 62 56 31 Q34 0 2 0 Z',extra:'M-6 0 Q10 31 -6 62',stub:10,outX:56,outStub:9},
+  XNOR:{body:'M2 0 Q18 31 2 62 Q34 62 56 31 Q34 0 2 0 Z',extra:'M-6 0 Q10 31 -6 62',stub:10,bubble:[61,31],outX:66,outStub:8},
+  NOT:{body:'M4 2 L40 20 L4 38 Z',stub:4,bubble:[45,20],outX:50,outStub:8}
 };
 function nodeGeom(type){
-  if(type==='SWITCH')return{w:56,h:52,inY:[],outX:56,outY:26};
-  if(type==='PULSE')return{w:46,h:52,inY:[],outX:56,outY:26};
-  if(type==='LAMP')return{w:38,h:36,inY:[18],outX:null,outY:null};
-  if(type==='NOT')return{w:50,h:40,inY:[20],outX:50,outY:20};
-  const s=SYM[type];return{w:s.outX,h:62,inY:[20,42],outX:s.outX,outY:31};
+  if(type==='SWITCH')return{w:56,h:52,inY:[],outX:56,outY:26,outStub:10};
+  if(type==='PULSE')return{w:56,h:52,inY:[],outX:56,outY:26,outStub:10};
+  if(type==='LAMP')return{w:38,h:36,inY:[18],outX:null,outY:null,inStub:9};
+  if(type==='NOT')return{w:58,h:40,inY:[20],outX:58,outY:20,outStub:8,inStub:4};
+  const s=SYM[type];
+  return{w:s.outX+s.outStub,h:62,inY:[20,42],outX:s.outX+s.outStub,outY:31,outStub:s.outStub,inStub:s.stub};
 }
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const pad=n=>String(n).padStart(2,'0');
@@ -826,7 +839,6 @@ function buildNodeEl(node){
     kn.style.transform=`translate(17px, ${node.on?14:38}px)`;
     el('circle',{class:'sw-knobc',r:7.5},kn);
     node.knob=kn;
-    el('line',{class:'stub',x1:46,y1:26,x2:56,y2:26},inner);
   }else if(node.type==='PULSE'){
     /* PEMBANGKIT PULSA: kotak + simbol gelombang kotak + label frekuensi */
     el('rect',{class:'pu-body',x:0,y:0,width:46,height:52,rx:3},inner);
@@ -834,9 +846,7 @@ function buildNodeEl(node){
     const ft=el('text',{class:'pu-freq',x:23,y:46},inner);
     ft.textContent=fmtHz(node.freq||2);
     node.freqText=ft;
-    el('line',{class:'stub',x1:46,y1:26,x2:56,y2:26},inner);
   }else if(node.type==='LAMP'){
-    el('line',{class:'stub',x1:0,y1:18,x2:9,y2:18},inner);
     /* halo cahaya — dua lapis, hanya tampak saat menyala */
     el('circle',{class:'lamp-halo h1',cx:21,cy:18,r:19},inner);
     el('circle',{class:'lamp-halo h2',cx:21,cy:18,r:27},inner);
@@ -857,19 +867,26 @@ function buildNodeEl(node){
     const s=SYM[node.type];
     if(s.extra)el('path',{class:'gbody',d:s.extra,fill:'none'},inner);
     el('path',{class:'gbody',d:s.body},inner);
-    geo.inY.forEach(y=>el('line',{class:'stub',x1:0,y1:y,x2:s.stub,y2:y},inner));
     if(s.bubble)el('circle',{class:'bub',cx:s.bubble[0],cy:s.bubble[1],r:5},inner);
   }
 
+  /* terminal = GRUP garis + titik kecil tersembunyi + bidang pukul lega;
+     garis terminal ikut grup pin agar warna sinyal mengikuti class 'on' */
   geo.inY.forEach((y,i)=>{
-    const c=el('circle',{class:'pin in empty',cx:0,cy:y,r:4.2},inner);
-    c.addEventListener('pointerdown',e=>startWireDrag(node,'in',i,e));
-    node.pinEls.push(c);
+    const gp=el('g',{class:'pin in empty'+(node.inVals[i]===1?' on':''),transform:`translate(0 ${y})`},inner);
+    if(geo.inStub)el('line',{class:'pin-stub',x1:0,y1:0,x2:geo.inStub,y2:0},gp);
+    el('circle',{class:'pin-hit',r:9.5},gp);
+    el('circle',{class:'pin-dot',r:3},gp);
+    gp.addEventListener('pointerdown',e=>startWireDrag(node,'in',i,e));
+    node.pinEls.push(gp);
   });
   if(geo.outX!=null){
-    const c=el('circle',{class:'pin out'+(node.out===1?' on':''),cx:geo.outX,cy:geo.outY,r:4.2},inner);
-    c.addEventListener('pointerdown',e=>startWireDrag(node,'out',0,e));
-    node.outPin=c;
+    const gp=el('g',{class:'pin out'+(node.out===1?' on':''),transform:`translate(${geo.outX} ${geo.outY})`},inner);
+    if(geo.outStub)el('line',{class:'pin-stub',x1:-geo.outStub,y1:0,x2:0,y2:0},gp);
+    el('circle',{class:'pin-hit',r:9.5},gp);
+    el('circle',{class:'pin-dot',r:3},gp);
+    gp.addEventListener('pointerdown',e=>startWireDrag(node,'out',0,e));
+    node.outPin=gp;
   }
   const lt=el('text',{class:'nlab',x:(geo.outX!=null?geo.outX:geo.w)/2,y:geo.h+14},inner);
   lt.textContent=node.label;
@@ -1009,6 +1026,8 @@ function startWireDrag(node,kind,idx,e){
     else{fixed=pinPos(node,'in',idx);want='out';}
   }
   wireDrag={node,kind,idx,existing,want,exclude,fixed,cand:null,candEl:null,pid:e.pointerId};
+  wireDrag.srcEl=(kind==='out')?node.outPin:node.pinEls[idx];
+  if(wireDrag.srcEl)wireDrag.srcEl.classList.add('src'); /* tandai titik yang dipegang */
   preview=el('path',{class:'wire-preview'},previewLayer);
   preview.setAttribute('d',bezierPath(fixed,svgPoint(e)));
 }
@@ -1020,15 +1039,43 @@ function setCand(c){
     if(wireDrag.candEl)wireDrag.candEl.classList.add('drop');
   }
 }
+/* buletan dekat TIDAK permanen: hanya selama kabel ditarik, terminal dalam
+   radius dekat ditandai (desktop + mobile), setelah lepas semua hilang */
+let nearPins=new Set();
+function setNearPins(list){
+  const keep=new Set(list);
+  nearPins.forEach(p=>{if(!keep.has(p))p.classList.remove('near');});
+  list.forEach(p=>{if(!nearPins.has(p))p.classList.add('near');});
+  nearPins=keep;
+}
+function clearNearPins(){
+  nearPins.forEach(p=>p.classList.remove('near'));
+  nearPins=new Set();
+}
 function moveWireDrag(e){
   const p=svgPoint(e);
   const cand=findPinTarget(p,wireDrag.want,wireDrag.exclude);
   setCand(cand);
+  const nr=clamp(110/view.k,48,170),list=[];
+  for(const n of gates.values()){
+    if(n.id===wireDrag.exclude)continue;
+    const g=nodeGeom(n.type);
+    if(wireDrag.want==='in'){
+      g.inY.forEach((y,i)=>{
+        if(Math.hypot(p.x-n.x,p.y-(n.y+y))<nr)list.push(n.pinEls[i]);
+      });
+    }else if(g.outX!=null&&n.outPin){
+      if(Math.hypot(p.x-(n.x+g.outX),p.y-(n.y+g.outY))<nr)list.push(n.outPin);
+    }
+  }
+  setNearPins(list);
   const free=wireDrag.cand?pinPos(wireDrag.cand.node,wireDrag.cand.kind,wireDrag.cand.idx):p;
   preview.setAttribute('d',bezierPath(wireDrag.fixed,free));
 }
 function endWireDrag(){
   if(wireDrag.candEl)wireDrag.candEl.classList.remove('drop');
+  if(wireDrag.srcEl)wireDrag.srcEl.classList.remove('src');
+  clearNearPins();
   preview.remove();preview=null;
   const wd=wireDrag;wireDrag=null;
   const c=wd.cand;
@@ -1044,6 +1091,8 @@ function endWireDrag(){
 function cancelWireDrag(){
   if(!wireDrag)return;
   if(wireDrag.candEl)wireDrag.candEl.classList.remove('drop');
+  if(wireDrag.srcEl)wireDrag.srcEl.classList.remove('src');
+  clearNearPins();
   if(preview){preview.remove();preview=null;}
   wireDrag=null;
 }
@@ -1303,9 +1352,15 @@ function deleteNode(node){
   send('delete_node',{node:node.id});
 }
 function clearAll(){
-  clearTimeline();
+  clearTimeline();cancelGestures();
   [...wires.values()].forEach(w=>{if(w.el)w.el.g.remove();});
   [...gates.values()].forEach(n=>n.el.remove());
+  /* pengaman: sapu langsung isi lapisan kabel & pratinjau — BERSIHKAN wajib
+     meninggalkan NOL elemen, apa pun yang terjadi pada peta/keadaan gestur
+     (terpantau sekali elemen yatim lolos sapuan berbasis map saat balapan
+     dgn respons connect yang datang belakangan) */
+  [...wireLayer.querySelectorAll('.wire,.wire-preview')].forEach(g=>g.remove());
+  [...previewLayer.children].forEach(g=>g.remove()); /* isi saja — layer tetap */
   wires.clear();gates.clear();
   selected=null;renderInspector();
   refreshStats();updateEmptyHint();fitView();
@@ -1455,9 +1510,9 @@ palPrev.addEventListener('click',()=>palScrollBy(-palScroller.clientWidth*0.65))
 palNext.addEventListener('click',()=>palScrollBy(palScroller.clientWidth*0.65));
 
 function miniSymbol(type){
-  if(type==='SWITCH')return `<svg viewBox="-3 -2 64 58" class="msvg"><rect class="mb" x="0" y="0" width="46" height="52" rx="3"/><line class="mt" x1="17" y1="12" x2="17" y2="40"/><circle class="mk" cx="17" cy="14" r="7.5"/><text class="ml" x="34" y="19">1</text><text class="ml" x="34" y="45">0</text><line class="mb2" x1="46" y1="26" x2="56" y2="26"/><circle class="mp" cx="56" cy="26" r="3.5"/></svg>`;
-  if(type==='PULSE')return `<svg viewBox="-3 -2 64 58" class="msvg"><rect class="mb" x="0" y="0" width="46" height="52" rx="3"/><path class="mw" d="M8 34 h6 V18 h7 v16 h7 V18 h7 v16 h3"/><text class="ml" x="23" y="47" font-size="10">Hz</text><line class="mb2" x1="46" y1="26" x2="56" y2="26"/><circle class="mp" cx="56" cy="26" r="3.5"/></svg>`;
-  if(type==='LAMP')return `<svg viewBox="-4 2 50 34" class="msvg"><line class="mb2" x1="0" y1="18" x2="8" y2="18"/><circle class="mc" cx="21" cy="18" r="12.5"/><line class="mx" x1="14.7" y1="11.7" x2="27.3" y2="24.3"/><line class="mx" x1="14.7" y1="24.3" x2="27.3" y2="11.7"/><circle class="mp" cx="0" cy="18" r="3.5"/></svg>`;
+  if(type==='SWITCH')return `<svg viewBox="-3 -2 64 58" class="msvg"><rect class="mb" x="0" y="0" width="46" height="52" rx="3"/><line class="mt" x1="17" y1="12" x2="17" y2="40"/><circle class="mk" cx="17" cy="14" r="7.5"/><text class="ml" x="34" y="19">1</text><text class="ml" x="34" y="45">0</text><line class="mb2" x1="46" y1="26" x2="56" y2="26"/></svg>`;
+  if(type==='PULSE')return `<svg viewBox="-3 -2 64 58" class="msvg"><rect class="mb" x="0" y="0" width="46" height="52" rx="3"/><path class="mw" d="M8 34 h6 V18 h7 v16 h7 V18 h7 v16 h3"/><text class="ml" x="23" y="47" font-size="10">Hz</text><line class="mb2" x1="46" y1="26" x2="56" y2="26"/></svg>`;
+  if(type==='LAMP')return `<svg viewBox="-4 2 50 34" class="msvg"><line class="mb2" x1="0" y1="18" x2="8" y2="18"/><circle class="mc" cx="21" cy="18" r="12.5"/><line class="mx" x1="14.7" y1="11.7" x2="27.3" y2="24.3"/><line class="mx" x1="14.7" y1="24.3" x2="27.3" y2="11.7"/></svg>`;
   const s=SYM[type];
   return `<svg viewBox="-13 -5 88 72" class="msvg">
     ${s.extra?`<path class="mbody" fill="none" d="${s.extra}"/>`:''}
