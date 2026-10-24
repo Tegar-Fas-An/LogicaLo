@@ -137,6 +137,11 @@ export async function processCommand(
   }
   res.ok = true;
   res.horizon = HORIZON_MS;
+  // t0 = waktu virtual AWAL batch ini (klien memakainya menjangkar event
+  // pada grid pemutaran — tanpa ini batch perintah di-re-anchor ke waktu
+  // respons sehingga event bisa telat ±vlag (lampu "mati sejenak") atau
+  // dobel-diputar (kedip lebih cepat dari frekuensi PULSE)).
+  res.t0 = c.t0;
   if (!cid || c.id !== cid) res.circuitId = c.id;
   return res;
 }
@@ -151,7 +156,7 @@ export async function processTick(cidRaw: unknown): Promise<Record<string, unkno
   }
   if (!c) return { ok: true, events: [], hasMore: false, horizon: HORIZON_MS };
   const [ev, more] = c.tick();
-  return { ok: true, events: ev, hasMore: more, horizon: HORIZON_MS };
+  return { ok: true, events: ev, hasMore: more, horizon: HORIZON_MS, t0: c.t0 };
 }
 
 /** POST /api/session — buat/pulihkan sesi (+ metadata komponen).

@@ -202,6 +202,15 @@ export class Circuit {
   seq = new Map<string, number>();   // "nid#pin" -> seq terbaru
   pending = new Map<string, number>(); // "nid#pin" -> due tertunda terakhir
   dirty = false;             // perlu disimpan ke DB
+  /* Arsip event yang SUDAH diterapkan (jendela [clock-2500, clock]). Dipakai
+     _replayOverlap: perintah yang mengubah topologi dieksekusi di exec =
+     clock−vlag (masa lalu virtual), padahal mesin sudah menyimulasikan
+     sampai clock — event di jendela [exec, clock] sudah di-pop sehingga
+     TIDAK PERNAH merambat lewat topologi baru (kabel baru pasang PULSE →
+     lampu kehilangan tepi sinyal ~vlag ms → "mati sejenak"/kedip aneh;
+     hapus gerbang → nilai terasa tertahan). Arsip memungkinkan jendela itu
+     di-REPLAY melalui topologi baru. */
+  hist: Array<{ due: number; nid: string; pin: number; val: number }> = [];
 
   constructor(cid: string, name = 'Rangkaian') {
     this.id = cid;
@@ -326,6 +335,7 @@ export class Circuit {
   private _firePulse(node: LabNode, t: number, tr: number, val: number, events: SimEvent[]): void {
     if (node.out !== val) {
       node.out = val;
+      this.hist.push({ due: t, nid: node.id, pin: -1, val }); // arsip perubahan out
       events.push({ t: tr, kind: 'out', node: node.id, value: val });
       for (const w of node.outWires) {
         if (w.value !== val) {
@@ -357,6 +367,7 @@ export class Circuit {
       }
       if (node.inVals[pin] === val) continue;
       node.inVals[pin] = val;
+      this.hist.push({ due: t, nid, pin, val });   // arsip utk replay topologi
       const tr = r1(Math.max(0.0, t - this.t0));
       events.push({ t: tr, kind: 'pin', node: nid, pin, value: val });
       /* LAMP ikut dihitung: out lampu = pin masukannya. Dulu LAMP di-skip
@@ -366,6 +377,7 @@ export class Circuit {
       const nv = node.type === 'LAMP' ? (node.inVals[0] ? 1 : 0) : LOGIC[node.type](node.inVals);
       if (nv !== node.out) {
         node.out = nv;
+        this.hist.push({ due: t, nid, pin: -1, val: nv }); // arsip perubahan out
         events.push({ t: tr, kind: 'out', node: nid, value: nv });
         for (const w of node.outWires) {
           if (w.value !== nv) {
@@ -379,6 +391,11 @@ export class Circuit {
     }
     const hasMore = !this.heap.isEmpty;
     this.clock = Math.max(this.clock, until);
+    // pangkas arsip: cukup 2 jendela horizon + margin untuk replay
+    if (this.hist.length > 600) {
+      const cutoff = this.clock - 2 * HORIZON_MS - 250;
+      this.hist = this.hist.filter((h) => h.due >= cutoff);
+    }
     return [events, hasMore];
   }
 
@@ -461,6 +478,7 @@ export class Circuit {
     this.wires.clear();
     this.heap.clear();
     this.seq.clear();
+    this.hist = [];              // topologi reset — arsip event basi
     const ids: string[] = [];
     for (const item of p.nodes) {
       ids.push(this.addNode(item.type, item.x, item.y, item.label).id);
@@ -639,6 +657,7 @@ export class Circuit {
       this.wires.clear();
       this.heap.clear();
       this.seq.clear();
+      this.hist = [];            // topologi reset — arsip event basi
       this.dirty = true;
       return { events: [] };
     }
@@ -661,6 +680,7 @@ export class Circuit {
       this.heap = c2.heap;
       this.seq = c2.seq;
       this.pending = c2.pending;
+      this.hist = [];            // topologi diganti total — arsip event lama basi
       this.clock = 0;
       this.t0 = 0;
       this.dirty = true;
@@ -732,6 +752,41 @@ export class Circuit {
     throw new ApiError(`Perintah tidak dikenal: ${cmd}`);
   }
 
+  /* ------------------------------------------------- replay jendela hilang */
+  /** Putar ulang event yang sudah diterapkan di jendela (exec, clock] namun
+   *  tercipta SEBELUM topologi berubah — lewat TOPOLOGI BARU. Semua event
+   *  bersifat penetapan nilai absolut → yang sudah terlanjur tercapai jadi
+   *  no-op alami; yang sempat terlewat karena topologi lama kini merambat.
+   *  Event kabel turunan dikembalikan langsung di jawaban perintah (t relatif
+   *  exec) agar visual kabel klien ikut benar. */
+  private _replayOverlap(exec: number, ev: SimEvent[]): void {
+    if (!(this.clock > exec + 1e-9)) return;
+    const dead: Array<{ due: number; nid: string; pin: number; val: number }> = [];
+    const keep: Array<{ due: number; nid: string; pin: number; val: number }> = [];
+    for (const h of this.hist) {
+      if (h.due > exec + 1e-9 && h.due <= this.clock + 1e-9) dead.push(h);
+      else keep.push(h);
+    }
+    this.hist = keep;
+    for (const h of dead) {
+      const n = this.nodes.get(h.nid);
+      if (!n) continue;                      // node sudah dihapus
+      if (h.pin === -1) {
+        // perubahan OUT (gerbang/lampu/osilator): sebarkan ulang lewat
+        // kabel topologi BARU; pin tujuan menjadwal dirinya dgn delay
+        for (const w of n.outWires) {
+          const tgt = this.nodes.get(w.to);
+          if (!tgt) continue;
+          ev.push({ t: r1(Math.max(0.0, h.due - this.t0)), kind: 'wire', wire: w.id, value: h.val });
+          this.schedule(tgt, w.toPin, h.val, h.due + this._delayOf(tgt));
+        }
+      } else {
+        // pin masukan: terapkan lagi (re-evaluasi gerbang + propagasi otomatis)
+        this.schedule(n, h.pin, h.val, h.due);
+      }
+    }
+  }
+
   /** Jalankan perintah + majukan simulasi satu horizon.
    *
    *  `vlag` = ketertinggalan jam VISUAL klien terhadap jam server (ms
@@ -747,6 +802,15 @@ export class Circuit {
     const vl = Number.isFinite(v) ? v : 0;
     this.t0 = this.clock - Math.max(0, Math.min(HORIZON_MS, vl));
     const res = this._applyCommand(cmd, args);
+    // Topologi berubah → jendela [exec, clock] yang sudah disimulasikan
+    // dengan topologi LAMA wajib di-replay dengan yang BARU (lihat
+    // _replayOverlap) — tanpa ini sinyal yang hilang di jendela itu membuat
+    // lampu/gerbang "tertahan" atau kedip tidak sesuai frekuensi.
+    if (cmd === 'connect' || cmd === 'rewire' || cmd === 'disconnect' || cmd === 'delete_node' || cmd === 'invert') {
+      const replayEv = (res.events as SimEvent[]) || [];
+      this._replayOverlap(this.t0, replayEv);
+      res.events = replayEv;
+    }
     const [ev2, more] = this.advance(this.t0 + HORIZON_MS);
     res.events = ((res.events as SimEvent[]) || []).concat(ev2);
     res.hasMore = more;

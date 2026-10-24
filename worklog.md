@@ -625,3 +625,30 @@ Stage Summary:
 - Nilai hantu dimusnahkan di 3 lapis: model klien (lepas kabel = pin 0), mesin (out lampu koheren), pemulihan (pin tanpa kabel = 0, kabel akar = out sumber).
 - public/lab.html v2.5; engine.ts tetap 1:1 semantik Python kecuali 3 penguatan di atas.
 - Tidak ada perubahan kontrak API, tidak ada perubahan skema DB.
+
+---
+Task ID: 7
+Agent: Z.ai Code (main)
+Task: Fix kedip PULSE tidak sesuai frekuensi + nilai tertahan setelah hapus gerbang
+
+Work Log:
+- Keluhan user: (a) PULSE disambungkan → lampu kedip tidak wajar; (b) hapus gerbang → nilai tertahan.
+- Investigasi berlapis (agent-browser + repro offline bun):
+  1) Ukur kedip PULSE→LAMPU: gelap ~800ms sebelum nyala pertama, lalu baru 2Hz.
+  2) Instrumentasi event mentah: batch `connect` benar (pin/wire/out lengkap) tapi penjangkarannya salah.
+  3) AKAR #1 (timing/grid): respons perintah dijangkar ke `sentAt` padahal t=0 batch = titik eksekusi di MASA LALU (clock−vlag) → event molor ±vlag (lampu "mati sejenak") atau jendela virtual terputar ganda (kedip dobel). Fix: server kirim `res.t0` (hub.ts); klien punya PETA GRID (gridT0/gridBase) dan menjangkar batch berdasar waktu virtual absolut (playTimeline ditulis ulang).
+  4) AKAR #2 (jendela hilang): perintah pengubah topologi dieksekusi di exec=clock−vlag, padahal mesin sudah menyimulasikan sampai `clock` — tepi PULSE di [exec, clock] sudah di-pop → TIDAK PERNAH merambat lewat topologi baru (lampu kehilangan tepi; hapus gerbang terasa tertahan). Fix: engine mengarsipkan event terapan (`hist`) + `_replayOverlap()` memutar ulang jendela [exec, clock] melalui TOPOLOGI BARU untuk connect/rewire/disconnect/delete_node/invert (semua event absolut → idempoten). hist di-reset pada clear/buildPreset/set_graph + pemangkasan >600 entri.
+  5) AKAR #3 (klien): cabang `dropAll` untuk batch tumpang-tindih penuh membuang seluruh efek perintah (kalah pacu ±10ms) → klien beku (kabel ada, nilai tak pernah di-update). Fix: batch tumpang-tindih (sebagian/penuh) dijatuhkan di posisi grid sebenarnya (ekstrapolasi mundur); hanya batch basi >1 jendela yang dimainkan segera tanpa menggeser batas.
+- Verifikasi E2E (server tunggal, tanpa EADDRINUSE):
+  - PULSE→LAMPU dari nol: nyala pertama 320ms (dulu ~800ms), kedip 1.88Hz≈2Hz, sampel `111000` stabil. PASS
+  - AND(pulse,saklar ON): nyala 240ms; hapus AND → padam seketika & permanen (inVals [0], out 0). PASS
+  - Event klien bergantian sempurna 250ms (1,0,1,0,...) selaras server. PASS
+  - Preset Half Adder: 6 gerbang/6 kabel; saklar A → JUMLAH=1, CARRY=0 (kalkulasi benar); undo/redo utuh. PASS
+  - Offline bun: 40 siklus (Circuit baru) + 20 siklus (satu instance, clear/rebuild berulang) dengan vlag acak + interleave tick → semua sehat (12 event pulse per 2 tick). PASS
+  - Lint bersih, console error 0, kanvas uji dibersihkan, watermark v2.6.
+- Catatan diagnostik: OR dengan input di-tie HIGH memang konstan menyala (bukan bug); snapshot 500ms ter-phase-lock dengan periode pulse 500ms (jangan jadiikan bukti beku); EADDRINUSE semalam membuat dua server bertarung — pastikan tunggal saat debugging.
+
+Stage Summary:
+- Simulasi kini akurat: kedipan PULSE sesuai frekuensi setelah sambung/hapus; efek perintah terlihat ≤ delay gerbang; tidak ada nilai tertahan.
+- Perubahan: hub.ts (+res.t0), engine.ts (+hist/_replayOverlap + reset hist), lab.html (playTimeline peta grid + cabang tumpang-tindih; hapus dropAll; v2.6).
+- Kontrak API bertambah field read-only `t0` pada respons command/tick — tidak memutus klien lama (t0 diabaikan bila tak ada).
