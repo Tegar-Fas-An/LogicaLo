@@ -431,7 +431,7 @@ export class Circuit {
       on: false,
       out: type in LOGIC ? LOGIC[type](zeros) : 0,
       inVals: zeros,
-      delay: 16 + Math.random() * 16,
+      delay: 60 + Math.random() * 50,
       inWires: new Array<LabWire | null>(nIn).fill(null),
       outWires: [],
     };
@@ -728,7 +728,7 @@ export class Circuit {
         on: !!nd.on,
         out: Math.trunc(Number(nd.out ?? 0) || 0),
         inVals: vals,
-        delay: 16 + Math.random() * 16,
+        delay: Number(nd.delay ?? 85) || 85,
         inWires: new Array<LabWire | null>(nIn).fill(null),
         outWires: [],
       };

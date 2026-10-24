@@ -794,3 +794,32 @@ Stage Summary:
 - Sinyal kini mengalir via kabel tanpa rasa "tertahan"; perambatan masih terlihat (sub-frame hingga 1 frame per gerbang) tetapi tidak memblok.
 - File berubah: src/lib/lab/engine.ts (2 titik: addNode + fromGraph), public/lab.html (status bar teks).
 - Tidak ada fitur baru; hanya penalaan parameter delay yang sudah ada.
+
+---
+Task ID: 12
+Agent: Z.ai Code (main)
+Task: Revert delay fix (Task 11 salah arah) + cari blocking ~1.5s yang sebenarnya terjadi tiap pertamakali kabel dihubungkan.
+
+Work Log:
+- Revert Task 11: engine.ts addNode delay kembali `60 + random*50`; fromGraph delay kembali `nd.delay ?? 85`; lab.html status bar "DELAY ~85MS" kembali.
+- Diagnosa empiris (agent-browser, instrumentasi applyServerEvent + fetch hook + sampler 20ms):
+  * PULSE→LAMP first connect: firstWireEvent muncul di **1752ms** (hampir persis HORIZON_MS=1500). Wire membeku ~1.75 dtk sebelum kedip pertama.
+  * Raw connect response: **0 events** (src.out==dst.inVals[0]==0 → event pin diskip oleh `if(node.inVals[pin]===val)continue`). hasMore=true.
+  * Request timeline: connect@0ms → tick@1050ms (wait = nextBase - now - 450 = 1500-450 = 1050). Tick mengembalikan 17 event; firstEventT=249.6 → dimainkan di 1050+249.6 ≈ 1750ms.
+- AKAR: playTimeline set `nextBase = t0 + padMs + HORIZON*speedF` bahkan saat batch KOSONG (0 event). Karena batch kosong, tidak ada yang diputar, tapi tick berikutnya dijadwalkan 1050ms di masa depan (buffer 450ms untuk playback mulus — tapi playback-nya NOL). Wire membeku menunggu tick.
+- Fix (1 titik di lab.html playTimeline): bila `events.length===0`, set `nextBase = performance.now()` (bukan t0+pad+HORIZON). Akibatnya: wait = max(250, now-now-450) = 250ms; tick berikutnya diminta segera; event-nya dimainkan dengan pad≈0 (langsung).
+- Verifikasi E2E agent-browser:
+  * PULSE→LAMP first connect: firstWireEvent **273ms** (dulu 1752ms). Wire mulai mengalir segera. PASS
+  * Blink kontinu 5 dtk: transitions=18, wire & lampu sinkron (pola 1|1 / 0|0 stabil), tidak ada chaos/dobel-tembak. PASS
+  * SWITCH→LAMP: connect → toggle ON → lampu nyala di 93ms (pin event ada di respons toggle, tidak lewat tick). PASS
+  * SWITCH→OR→LAMP (2 gerbang): propagasi switch@0 → pin(OR)@103 → out(OR)@103 → pin(LAMP)@191, lampu ON. PASS
+  * Half Adder: switch→output 145ms (2 gerbang depth, formula 60-110ms/gerbang). PASS
+  * REGRESI 3 bug: perangkat baru kanvas kosong (logiclab_graph_v1); hapus OR→LAMP padam seketika (revived=false); reload→kabel kedip (stuck=false, on/off seimbang). PASS
+  * bun run lint bersih; dev.log tanpa error; console browser bersih.
+
+Stage Summary:
+- Blocking ~1.5s tiap pertama kali kabel dihubungkan DIBERESKAN: batch kosong tak lagi majukan nextBase sehorizon; tick berikutnya diminta segera (250ms) dan event-nya langsung diputar.
+- Wire kini mulai mengalir dalam ~270ms setelah connect (dulu 1750ms) — sisa delay = satu periode PULSE (250ms @ 2Hz) + RTT, sudah minimal.
+- Delay propagasi gerbang tetap 60-110ms (revert Task 11) — itu bukan penyebab, jangan dikecilkan lagi.
+- File berubah: public/lab.html (1 titik di playTimeline: nextBase saat batch kosong).
+- Tidak ada fitur baru; tidak ada perubahan engine; tidak ada perubahan teks status.

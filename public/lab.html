@@ -460,7 +460,7 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
   <div class="sb-item" id="statCounts">GERBANG 00 · KABEL 00</div>
   <div class="sb-item sb-hint">MESIN SIMULASI: SERVER · OTOMATIS DISIMPAN DI PERANGKAT · PIN → PIN = SAMBUNG · KLIK KANAN / TEKAN LAMA KOMPONEN = MENU · KLIK KABEL = PUTUS · SERET KOSONG = GESER · SCROLL / CUBIT = ZOOM · PANEL KOMPONEN BISA DIGULIR</div>
   <div class="sb-item" id="statSrv">SERVER · AKTIF</div>
-  <div class="sb-item sb-right"><span id="statDelay">DELAY ~24MS</span><span class="live-dot"></span><span>SIM AKTIF</span></div>
+  <div class="sb-item sb-right"><span id="statDelay">DELAY ~85MS</span><span class="live-dot"></span><span>SIM AKTIF</span></div>
 </footer>
 
 <div id="ctxMenu" role="menu">
@@ -610,20 +610,15 @@ function playTimeline(events,pad,keep){
   for(const ev of events){
     schedEv(()=>applyServerEvent(ev),(ev.t*speedF)+padMs-(performance.now()-t0));
   }
-  /* ujung real-time jendela virtual ini — acuan vlag perintah berikutnya */
-  const nextBase=t0+padMs+HORIZON*speedF;
+  /* ujung real-time jendela virtual ini — acuan vlag perintah berikutnya.
+     Batch KOSONG (mis. connect saat src.out == dst.inVals — tak ada perubahan
+     nilai segera): jangan majukan nextBase sehorizon penuh, sebab itu membekukan
+     visual ~1,5 dtk menunggu tick berikutnya. Set nextBase = sekarang agar tick
+     berikutnya diminta segera dan event-nya langsung diputar. */
+  const nextBase=events.length===0?performance.now():(t0+padMs+HORIZON*speedF);
   batchEndReal=nextBase;
   if(LAST_MORE){ /* masih ada event tertunda di server (osilator PULSE dsb.) */
     const ep=tlEpoch; /* rantai ini hanya sah selama epok tak berubah */
-    /* BUG UTAMA "KEDIP LEBIH CEPAT DARI FREKUENSI": awal batch lanjutan
-       dulu diselaraskan ke t0+HORIZON dengan t0 = saat batch INI datang,
-       padahal basis grid batch ini adalah t0+pad (tick diminta lebih awal,
-       jadi pad>0). Akibatnya tiap sambungan batch bergeser makin maju:
-       1500 ms waktu virtual diputar hanya dalam ~wait ms waktu nyata dan
-       denyut PULSE tampil ~1,4-2× lebih cepat dari frekuensinya. Kini
-       batch lanjutan diselaraskan ke ujung grid batch ini (t0+pad+HORIZON)
-       dan tick diminta tepat waktu (~450 ms sebelum batch berikutnya),
-       sehingga laju pemutaran selalu 1:1 dengan jam virtual server. */
     const wait=Math.max(250,nextBase-performance.now()-450);
     tickTimer=setTimeout(()=>{
       tickTimer=null;
@@ -1832,7 +1827,7 @@ document.querySelectorAll('.seg button').forEach(b=>{
     b.classList.add('act');
     speedF=parseFloat(b.dataset.f);
     document.documentElement.style.setProperty('--flowd',(0.5*speedF).toFixed(2)+'s');
-    statDelay.textContent=`DELAY ~${Math.round(24*speedF)}MS`;
+    statDelay.textContent=`DELAY ~${Math.round(85*speedF)}MS`;
   });
 });
 document.getElementById('presetSel').addEventListener('change',e=>{
