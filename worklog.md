@@ -680,3 +680,28 @@ Stage Summary:
 - Model timing/wire = model lama v2.5 (yang user anggap stabil); satu-satunya mesin baru yang dipertahankan adalah replay jendela hilang di engine (penyebab wire ngedem 1,7 dtk sudah hilang).
 - Lampu kini satu sumber visual (event out) → kedip dobel/flip-flop hilang.
 - Versi tampilan: v2.7. File berubah: public/lab.html (2 titik), src/lib/lab/engine.ts (hist+replay), src/lib/lab/hub.ts (identik v2.5).
+---
+Task ID: 8
+Agent: Z.ai Code (main)
+Task: Rollback PENUH ke arsitektur pra-migrasi (era port 3001) — user: "balik ke versi di mana gw tanya 'Jawab saja, ini kenapa ya?…'. Itu versi paling nyaman. Saat masih redirect ke logicalo.space-z.ai/lab?XTransformPort=3001 hasilnya bagus, setelah migrasi jadi ga waras."
+
+Work Log:
+- Identifikasi versi target: commit 702d71d (10-23 16:29) = kondisi terakhir SEBELUM commit migrasi 5bef87f (10-23 17:02). Saat itu: page.tsx hanya `redirect('/lab?XTransformPort=3001')`, aplikasi berjalan penuh di mini-service Python (mini-services/logic-lab: index.py + engine.py + store.py + static/index.html, SQLite db/logiclab.db, watermark "LogicaLo · MESIN PYTHON · v2.0").
+- Temuan kunci: file mini-service TIDAK PERNAH disentuh sejak f3aba87 (pra-migrasi) — diff git kosong; service masih hidup di port 3001 (health: engine python v2.0); gateway masih meneruskan XTransformPort=3001; DB lama db/logiclab.db utuh. Yang "rusak" murni hasil migrasi ke Next.js (engine.ts hasil port + public/lab.html + 8 API routes).
+- Rollback bersih:
+  1) git checkout 702d71d -- src/app/page.tsx prisma/schema.prisma (redirect ke /lab?XTransformPort=3001; model LabCircuit dibuang).
+  2) rm -rf: public/lab.html, src/lib/lab/ (engine.ts, hub.ts, http.ts, presets.ts), src/app/api/{command,components,health,presets,saves,session,tick}, scripts/migrate-lab.ts.
+  3) src/app/api/route.ts (template hello-world pra-migrasi) dikembalikan setelah sempat ikut terhapus.
+- Verifikasi:
+  - curl :3000/ → 307 → /lab?XTransformPort=3001; route migrasi & lab.html → 404 (Turbopack pickup, tanpa restart).
+  - agent-browser via gateway :81 (jalur asli user): "/" → redirect ke /lab?XTransformPort=3001 → UI Python lama tampil (watermark "MESIN PYTHON · v2.0", status "SERVER PYTHON · DB ✓").
+  - Kanvas kosong saat buka (gates=0) — CID per-perangkat di localStorage 'logiclab_circuit'.
+  - PULSE→LAMP: kabel & lampu kedip SINKRON sempurna (sampling 100ms×40: wireOn 16 == lampOn 16, pola periodik stabil; dulu di hasil migrasi kabel ngedem ~1,7 dtk / kedip dobel).
+  - deleteNode lampu saat pulsa jalan → bersih tanpa nilai tertahan; SWITCH→LAMP ON→nyala, OFF→padam seketika.
+  - Reload halaman → rangkaian pulih utuh dari SQLite via CID (3 node + 1 kabel), kabel langsung kerja lagi.
+  - Console bersih; bun run lint bersih; kanvas tes dibersihkan.
+
+Stage Summary:
+- LogicaLo kembali 100% ke versi yang user sebut "paling nyaman": backend = mesin Python asli (engine.py, TIDAK diport), UI = static/index.html asli (watermark MESIN PYTHON · v2.0), URL khas /lab?XTransformPort=3001, autosave SQLite per-CID-browser.
+- Seluruh artefak migrasi Next.js (engine.ts/hub.ts/lab.html/API lab) DIHAPUS dari tree — tetap dapat dihidupkan kembali dari git bila suatu saat diperlukan.
+- Tidak ada perubahan pada mini-service, gateway, dan DB. Rangkaian lama user otomatis balik di browser mereka (CID masih di localStorage).
