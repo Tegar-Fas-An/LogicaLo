@@ -948,3 +948,21 @@ Stage Summary:
 - Savepoint tag v3.0-independent ikut ter-push
 - Token tidak tersimpan di .git/config (push one-shot URL)
 - User perlu revoke token setelah ini + lanjut deploy Vercel
+
+---
+Task ID: 18
+Agent: main (Z.ai)
+Task: SEO fix (favicon wordmark, metadata, sitemap) + push ke GitHub
+
+Work Log:
+- Buat public/favicon.svg (wordmark LogicaLo: #7B8474 + #2F9E5B di tile paper #EDF2E3)
+- layout.tsx: metadata Z.ai -> LogicaLo, metadataBase dari NEXT_PUBLIC_SITE_URL/VERCEL_URL
+- page.tsx: tambah section sr-only (h1 + deskripsi) tanpa ubah visual iframe
+- sitemap.ts baru: auto /sitemap.xml, URL ngikutin env domain
+- lab.html: 1 baris, link favicon -> /favicon.svg
+- Lint bersih, curl verifikasi title/favicon/sitemap OK
+- Commit 1674524 di-review user dulu, baru di-push
+
+Stage Summary:
+- SEO fix lengkap & sudah di GitHub (main)
+- Sitemap otomatis pakai domain Vercel, tak perlu edit saat ganti custom domain
