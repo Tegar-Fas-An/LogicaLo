@@ -561,30 +561,9 @@ function persistGraph(){ /* simpan graph saat ini ke localStorage per-perangkat 
 }
 function send(cmd,args){
   const run=()=>{
-    const sentAt=performance.now(); /* acuan grid: t=0 jawaban = saat KIRIM */
-    const vlagUsed=(tlTimers.size>0||tickTimer!==null)
-      ?Math.max(0,Math.min(HORIZON,(batchEndReal-sentAt)/speedF))
-      :0;
-    return post('/api/command',{circuit:CID,cmd,args:args||{},
-      /* vlag: seberapa jauh visual tertinggal di belakang jam server (ms
-         virtual) — server mengeksekusi perintah di titik yang SEDANG dilihat
-         pengguna, bukan di ujung jendela tick, sehingga denyut PULSE tidak
-         melompat tiap ada perintah lain (bug tekan-saklar-lain) */
-      vlag:vlagUsed}).then(res=>{
+    return post('/api/command',{circuit:CID,cmd,args:args||{},vlag:0}).then(res=>{
     if(res.circuitId)CID=res.circuitId;
     if(res.horizon)HORIZON=res.horizon;
-    LAST_MORE=!!res.hasMore;
-    /* JANGKARKAN batch jawaban ke grid lama: t=0 jawaban (titik eksekusi
-       perintah) wajib jatuh tepat di SAAT PERINTAH DIKIRIM pada grid yang
-       sedang diputar. Dulu pad=0 menjangkarkannya ke saat respons DATANG —
-       seluruh event mundur sejauh RTT jaringan (fetch+proxy+SQLite) tiap
-       ada perintah: denyut PULSE tersendat singkat tiap saklar ditekan dan
-       grid bergeser permanen +RTT. Bila vlag=0 (tak ada pemutaran) batch
-       memang mulai segar dari saat ini. */
-    const anchor=vlagUsed>0?(sentAt-performance.now()):0;
-    /* keep=true bila memang ada pemutaran berjalan: timer denyut tertunda
-       TETAP hidup dan batch jawaban menyambung mulus ke grid yang sama */
-    playTimeline(res.events||[],anchor,tlTimers.size>0||tickTimer!==null);
     persistGraph(); /* simpan graph ke localStorage per-perangkat */
     return res;
   }).catch(err=>{toast('Server: '+err.message);});
@@ -821,6 +800,7 @@ function addGate(type,x,y,label){
   return send('add_node',{type,x:Math.round(x),y:Math.round(y),label:label||null}).then(res=>{
     if(!res.node)return null;
     const n=buildNode(res.node);
+    if(n.type==='PULSE')startPulse(n); /* osilator independen langsung jalan */
     updateEmptyHint();refreshStats();
     histCommit();
     return n;
@@ -918,16 +898,81 @@ function buildNodeEl(node){
   node.el=g;
 }
 
-/* ---------- mesin simulasi → SERVER PYTHON ----------
-   Browser tidak lagi menghitung logika. Saklar dikirim sebagai
-   perintah; server menghitung propagasi pulsa (dengan delay per
-   gerbang) dan mengirim timeline event yang diputar di sini.  */
+/* ---------- mesin simulasi → KLIEN (tiap objek independen) ----------
+   Setiap gerbang = objek independen punya timer sendiri. PULSE =
+   osilator setTimeout berdiri sendiri. SWITCH = toggle langsung
+   rambat. Wire = setTimeout per propagasi. Tidak ada batch, tidak
+   ada tick, tidak ada blocking antar objek. Server hanya untuk
+   persist graph (fire-and-forget). */
+const CLIENT_LOGIC={
+  AND:v=>(v[0]&&v[1]?1:0), OR:v=>(v[0]||v[1]?1:0),
+  NOT:v=>(v[0]?0:1), XOR:v=>(v[0]^v[1]?1:0),
+  XNOR:v=>(v[0]^v[1]?0:1),
+  NAND:v=>(v[0]&&v[1]?0:1), NOR:v=>(v[0]||v[1]?0:1),
+};
+function evalGate(n){return n.type in CLIENT_LOGIC?CLIENT_LOGIC[n.type](n.inVals):n.out;}
+
+/* Sebarkan keluaran node ke semua kabelnya. Tiap kabel menjadwalkan
+   input ke node tujuan secara independen via setTimeout(delay). */
+function propagateOutput(node,newVal){
+  node.out=newVal;
+  /* render keluaran node */
+  if(node.outPin)node.outPin.classList.toggle('on',newVal===1);
+  if(node.type==='PULSE')node.el.classList.toggle('on',newVal===1);
+  for(const w of node.outWires){
+    if(w.value===newVal)continue;
+    w.value=newVal;
+    applyWireVisual(w);
+    const dst=gates.get(w.to);
+    if(dst){
+      const dly=Math.max(16,dst.delay||85);
+      setTimeout(()=>{
+        /* pin tujuan mungkin sudah lepas kabelnya (topologi berubah) */
+        if(!dst.inWires[w.toPin])return;
+        if(gates.get(w.to)!==dst)return; /* node mungkin sudah dihapus */
+        dst.inVals[w.toPin]=newVal;
+        const pe=dst.pinEls[w.toPin];if(pe)pe.classList.toggle('on',newVal===1);
+        if(dst.type==='LAMP'){dst.el.classList.toggle('on',newVal===1);refreshInspectorLive();return;}
+        const nv=evalGate(dst);
+        if(nv!==dst.out)propagateOutput(dst,nv);
+        refreshInspectorLive();
+      },dly);
+    }
+  }
+}
+
+/* Osilator PULSE: setTimeout berdiri sendiri per node. Tiap edge =
+   val=!out, rambat independen. Duty 0/100 = keadaan tunak. */
+function startPulse(node){
+  stopPulse(node);
+  const duty=node.duty!=null?node.duty:50;
+  if(duty===0){node.out=0;if(node.outPin)node.outPin.classList.remove('on');node.el.classList.remove('on');return;}
+  if(duty===100){node.out=1;if(node.outPin)node.outPin.classList.add('on');node.el.classList.add('on');propagateOutput(node,1);return;}
+  schedulePulseEdge(node);
+}
+function schedulePulseEdge(node){
+  const freq=node.freq||2;
+  const period=1000/freq;
+  const highMs=period*(node.duty/100);
+  const lowMs=period-highMs;
+  const phase=node.out===1?highMs:lowMs;
+  node._pt=setTimeout(()=>{
+    const nv=node.out===1?0:1;
+    propagateOutput(node,nv);
+    schedulePulseEdge(node);
+  },Math.max(1,phase));
+}
+function stopPulse(node){if(node._pt){clearTimeout(node._pt);node._pt=null;}}
+function startAllPulses(){for(const n of gates.values())if(n.type==='PULSE')startPulse(n);}
+function stopAllPulses(){for(const n of gates.values())if(n.type==='PULSE')stopPulse(n);}
+
 function toggleSwitch(node){
   node.on=!node.on;
   node.out=node.on?1:0;
   node.el.classList.toggle('on',node.on);
   node.knob.style.transform=`translate(17px, ${node.on?14:38}px)`;
   node.outPin.classList.toggle('on',node.out===1);
+  propagateOutput(node,node.out);
   refreshInspectorLive();
   send('toggle',{node:node.id});
 }
@@ -970,6 +1015,20 @@ function connect(fromId,toId,toPin){
   send('connect',{from:fromId,to:toId,pin:toPin,id:w.id}).then(res=>{
     if(res.wire&&wires.has(w.id)){wires.delete(w.id);w.id=res.wire.id;wires.set(w.id,w);}
   });
+  /* rambatkan keluaran sumber saat ini ke pin tujuan (independen, via delay) */
+  if(from.out!==undefined){
+    const initVal=w.value; /* capture nilai saat connect, bukan from.out di callback */
+    const dly=Math.max(16,to.delay||85);
+    setTimeout(()=>{
+      if(!to.inWires[toPin]||to.inWires[toPin]!==w)return; /* kabel/node hilang */
+      to.inVals[toPin]=initVal;
+      const pe=to.pinEls[toPin];if(pe)pe.classList.toggle('on',initVal===1);
+      if(to.type==='LAMP'){to.el.classList.toggle('on',initVal===1);refreshInspectorLive();return;}
+      const nv=evalGate(to);
+      if(nv!==to.out)propagateOutput(to,nv);
+      refreshInspectorLive();
+    },dly);
+  }
 }
 function detachWireLocal(w){
   if(!wires.has(w.id))return;
@@ -982,6 +1041,18 @@ function detachWireLocal(w){
     t.pinEls[w.toPin].classList.add('empty');
     t.pinEls[w.toPin].classList.remove('on');
     if(t.type==='LAMP')t.el.classList.remove('on'); /*padamkan badan lampu seketika*/
+    else{
+      /* re-eval gate: input jadi 0, keluaran mungkin berubah → rambat */
+      const nv=evalGate(t);
+      if(nv!==t.out){
+        const dly=Math.max(16,t.delay||85);
+        setTimeout(()=>{
+          if(!gates.has(t.id))return;
+          const nv2=evalGate(t);
+          if(nv2!==t.out)propagateOutput(t,nv2);
+        },dly);
+      }
+    }
   }
   if(w.el)w.el.g.remove();
 }
@@ -995,6 +1066,7 @@ function disconnect(w){
 function rewire(w,toId,toPin){
   const oldT=gates.get(w.to);
   oldT.inWires[w.toPin]=null;
+  oldT.inVals[w.toPin]=0;
   oldT.pinEls[w.toPin].classList.add('empty');
   oldT.pinEls[w.toPin].classList.remove('on');
   const nt=gates.get(toId);
@@ -1005,6 +1077,27 @@ function rewire(w,toId,toPin){
   positionWire(w);
   histCommit();
   send('rewire',{wire:w.id,to:toId,pin:toPin});
+  /* re-eval oldT (input hilang → 0) + rambatkan nilai kabel ke tujuan baru */
+  if(oldT.type!=='LAMP'){
+    const nv=evalGate(oldT);
+    if(nv!==oldT.out){
+      const dly=Math.max(16,oldT.delay||85);
+      setTimeout(()=>{if(gates.has(oldT.id)){const nv2=evalGate(oldT);if(nv2!==oldT.out)propagateOutput(oldT,nv2);}},dly);
+    }
+  }
+  const src=gates.get(w.from);
+  if(src){
+    w.value=src.out;applyWireVisual(w);
+    const dly=Math.max(16,nt.delay||85);
+    setTimeout(()=>{
+      if(!nt.inWires[toPin]||nt.inWires[toPin]!==w)return;
+      nt.inVals[toPin]=src.out;
+      const pe=nt.pinEls[toPin];if(pe)pe.classList.toggle('on',src.out===1);
+      if(nt.type==='LAMP'){nt.el.classList.toggle('on',src.out===1);return;}
+      const nv=evalGate(nt);
+      if(nv!==nt.out)propagateOutput(nt,nv);
+    },dly);
+  }
 }
 function findPinTarget(p,kind,excludeId){
   let best=null,bd=clamp(16/view.k,14,34);
@@ -1181,6 +1274,9 @@ function doInvert(node){
     if(node.outPin)node.outPin.classList.toggle('on',node.out===1);
     node.outWires.forEach(positionWire);
     if(selected===node)renderInspector();
+    /* re-eval + rambatkan keluaran baru (tipe berubah → logika berubah) */
+    const nv=evalGate(node);
+    if(nv!==node.out)propagateOutput(node,nv);
     histCommit();
     toast(`${TYPES[oldType].name} → ${res.type}`);
   });
@@ -1230,6 +1326,7 @@ document.getElementById('pdFreq').addEventListener('input',()=>{
 document.getElementById('pdFreq').addEventListener('change',()=>{
   if(!pdNode)return;
   send('set_freq',{node:pdNode.id,freq:pdNode.freq});
+  startPulse(pdNode); /* restart osilator dengan frekuensi baru */
   histCommit();
 });
 document.getElementById('pdDutyR').addEventListener('input',()=>{
@@ -1242,6 +1339,7 @@ document.getElementById('pdDutyR').addEventListener('input',()=>{
 document.getElementById('pdDutyR').addEventListener('change',()=>{
   if(!pdNode)return;
   send('set_duty',{node:pdNode.id,duty:pdNode.duty});
+  startPulse(pdNode); /* restart osilator dengan duty baru */
   histCommit();
 });
 
@@ -1351,6 +1449,7 @@ function select(n,opts={}){
 }
 function clearSelection(){select(null);}
 function deleteNode(node){
+  if(node.type==='PULSE')stopPulse(node);
   [...node.outWires].forEach(detachWireLocal);
   node.inWires.forEach(w=>{if(w)detachWireLocal(w);});
   node.el.remove();
@@ -1361,6 +1460,7 @@ function deleteNode(node){
   send('delete_node',{node:node.id});
 }
 function clearAll(){
+  stopAllPulses();
   clearTimeline();cancelGestures();
   [...wires.values()].forEach(w=>{if(w.el)w.el.g.remove();});
   [...gates.values()].forEach(n=>n.el.remove());
@@ -1378,8 +1478,7 @@ function clearAll(){
 }
 /* bangun ulang seluruh kanvas dari graph milik server (restore / preset) */
 function rebuildAll(g,fit){
-  /* CATATAN: tanpa clearTimeline — pemanggil (send) yang memutuskan
-     timeline aktif; event lama tetap aman karena id server sama. */
+  stopAllPulses(); /* hentikan osilator lama sebelum dihapus */
   [...wires.values()].forEach(w=>{if(w.el)w.el.g.remove();});
   [...gates.values()].forEach(n=>n.el.remove());
   wires.clear();gates.clear();
@@ -1396,6 +1495,7 @@ function rebuildAll(g,fit){
     to.pinEls[wd.toPin].classList.remove('empty');
     buildWireEl(w);positionWire(w);applyWireVisual(w);
   });
+  startAllPulses(); /* mulai osilator independen untuk semua PULSE */
   renderInspector();
   refreshStats();updateEmptyHint();
   if(!hist.restoring)histCommit(); /* keadaan awal & muat preset ikut masuk riwayat */
@@ -1864,18 +1964,8 @@ renderInspector();
 refreshStats();
 updatePalScrollUI();
 requestAnimationFrame(updatePalScrollUI);
-/* bila graph pemulihan memuat osilator PULSE, mulai rantai tick agar
-   denyut langsung dianimasikan (respons /api/session tidak membawa timeline) */
-function kickClock(){
-  if([...gates.values()].some(n=>n.type==='PULSE')){
-    post('/api/tick',{circuit:CID}).then(res=>{
-      if(res.horizon)HORIZON=res.horizon;
-      LAST_MORE=!!res.hasMore;
-      playTimeline(res.events||[]);
-    }).catch(()=>{});
-  }
-}
-/* sesi: bangun dari graph per-perangkat di localStorage (server ephemeral) */
+/* sesi: bangun dari graph per-perangkat di localStorage (server ephemeral).
+   rebuildAll memulai osilator PULSE independen — tidak perlu kickClock/tick. */
 (async()=>{
   try{
     let savedGraph=null;
@@ -1885,7 +1975,6 @@ function kickClock(){
     if(s.meta)META=Object.assign(META,s.meta);
     const hasG=s.graph&&s.graph.nodes&&s.graph.nodes.length;
     rebuildAll(s.graph||{nodes:[],wires:[]},!!hasG);
-    if(hasG)kickClock();
     persistGraph(); /* pastikan graph kosong tertulis bila perangkat baru */
   }catch(err){
     toast('Tidak dapat menghubungi server simulasi — '+err.message);

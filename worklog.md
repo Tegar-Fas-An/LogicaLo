@@ -873,3 +873,45 @@ Stage Summary:
 - Task 13 di-revert (no-op). engine.ts kembali ke state Task 12 (yang benar: empty-batch nextBase fix).
 - Mesin = sequential, benar untuk simulator logika. Tidak ada blocking antar objek — server pre-compute seluruh timeline instan, klien hanya mainkan ulang.
 - Delay 85ms/gerbang = simulated propagation, bukan processing bottleneck. Independensi paralel tidak akan mengurangi.
+
+---
+Task ID: 15
+Agent: Z.ai Code (main)
+Task: Buat tiap objek (gerbang/kabel/lampu) berdiri independen paralel — PULSE osilator sendiri, SWITCH toggle langsung rambat, wire setTimeout per propagasi. Tidak blocking antar objek.
+
+Work Log:
+- Implementasi CLIENT-SIDE simulation engine di lab.html (mesin lokal, tiap objek independen):
+  * CLIENT_LOGIC table (AND/OR/NOT/XOR/XNOR/NAND/NOR) + evalGate(n).
+  * propagateOutput(node, newVal): set out + render + untuk tiap outWire set value + render + setTimeout(dst.delay) → set dst input + eval + recurse. Tiap propagasi = setTimeout independen, tidak nunggu batch.
+  * PULSE oscillator: startPulse/stopPulse/schedulePulseEdge — setTimeout berdiri sendiri per node, val=!out tiap edge. Duty 0/100 = tunak.
+  * startAllPulses/stopAllPulses untuk rebuild/clear.
+- Hook semua UI handler ke sim lokal:
+  * toggleSwitch: node.on=!on → propagateOutput (langsung rambat, tidak tunggu server).
+  * connect: buat wire + setTimeout(delay) rambatkan initVal=w.value (capture saat connect, bukan from.out di callback).
+  * detachWireLocal: reset dst.inVals=0 + re-eval gate (output mungkin berubah → rambat).
+  * rewire: re-eval oldT (input hilang) + rambatkan ke tujuan baru.
+  * deleteNode: stopPulse + detachWires.
+  * clearAll: stopAllPulses.
+  * rebuildAll: stopAllPulses di awal, startAllPulses di akhir.
+  * addGate: startPulse jika PULSE.
+  * doInvert: re-eval + propagate (tipe berubah → logika berubah).
+  * set_freq/set_duty: startPulse restart osilator.
+- send() diubah jadi fire-and-forget: POST /api/command (vlag=0), persistGraph, TANPA playTimeline. Server hanya untuk graph state sync.
+- Session init: hapus kickClock (tidak perlu tick). rebuildAll memulai osilator independen.
+- applyServerEvent/playTimeline/tickTimer/vlag: kode lama tetap ada (dead code, tidak dipanggil) — tidak dihapus untuk minim risiko.
+- Verifikasi E2E agent-browser (sampling 30ms):
+  * PULSE→LAMP first connect: wire nyala dt=0 (PULSE out=1), lampu nyala dt=122ms (delay propagasi 85ms). Tidak blocking.
+  * SWITCH→LAMP toggle: lampu nyala 91ms. Lancar.
+  * SWITCH→OR→LAMP (2 gerbang): propagasi mulus, lampu ON.
+  * Half Adder (6 gerbang, depth 2): sum nyala 181ms (2*85ms). Benar.
+  * Rapid toggle 5x@150ms: semua kejar, state benar (ON/OFF/ON/OFF/ON). Tidak blocking.
+  * PULSE running + toggle SWITCH→OR→LAMP: OR out=1 langsung, lampu ON stabil. PULSE tidak ganggu (OR.out sudah 1 dari SWITCH).
+  * REGRESI 3 bug: perangkat baru kosong; hapus OR→LAMP padam seketika (revived=false); reload→kabel kedip (stuck=false, sinkron).
+  * bun run lint bersih; dev.log tanpa error; console browser bersih.
+
+Stage Summary:
+- Tiap objek BENAR independen paralel: PULSE = osilator setTimeout sendiri, SWITCH = toggle langsung, wire = setTimeout per propagasi. Tidak ada batch, tidak ada tick, tidak ada blocking antar objek.
+- Server hanya untuk graph persist (fire-and-forget). Simulasi 100% client-side.
+- Delay 85ms per gerbang tetap (simulated propagation), tapi tiap propagasi = setTimeout independen — tidak saling tunggu, tidak ada gap batch 200ms.
+- File berubah: public/lab.html (sim engine + 9 handler di-hook + send fire-and-forget + session init).
+- Tidak ada perubahan engine.ts (server tetap untuk graph commands, meskipun tick-nya tak dipakai klien).
