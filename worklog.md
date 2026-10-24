@@ -766,3 +766,31 @@ Stage Summary:
 - Tidak ada fitur baru, tidak ada teks tambahan — justru blok komentar page.tsx dan toast sambutan dipangkas.
 - Watermark tetap v2.1 (tidak dibump — user minta jangan tambah yang tidak perlu).
 - File berubah: src/lib/lab/hub.ts (tulis ulang), src/app/api/session/route.ts, public/lab.html (6 titik), src/app/page.tsx (pangkas komentar).
+
+---
+Task ID: 11
+Agent: Z.ai Code (main)
+Task: Perbaikan "blocking delay saat data pertama kali mengalir via wire tiap ada perubahan kondisi 1 dan 0".
+
+Work Log:
+- Diagnosa empiris (agent-browser, instrumentasi applyServerEvent + sampler 25ms):
+  * SWITCH→LAMP toggle: switch+wire di dt=0 (instan), pin(LAMP) di dt=91ms. → delay gerbang ~91ms.
+  * PULSE→LAMP: wire-to-lamp lag rata-rata 63ms (50-76ms) tiap tepi. → delay gerbang ~60-90ms.
+  * Bandingkan dengan mesin Python (:3001, referensi "paling nyaman"): SWITCH→LAMP pin di dt=76ms, PULSE→LAMP avg lag 68ms. → IDENTIK (formula delay 60+random*50 di kedua mesin).
+  * Kesimpulan: "blocking delay" = delay propagasi gerbang intrinsik (60-110ms per gerbang). Rangkaian multi-gerbang (Half Adder 6 gerbang) menumpuk ~510ms — terasa "blocking".
+- Fix: kecilkan delay propagasi gerbang dari 60-110ms → 16-32ms (avg ~24ms), ~3.5x lebih cepat:
+  * engine.ts addNode: `delay: 16 + Math.random() * 16` (sebelumnya `60 + Math.random() * 50`).
+  * engine.ts fromGraph: `delay: 16 + Math.random() * 16` (sebelumnya baca `nd.delay ?? 85`) — abaikan delay tersimpan supaya graph lama di localStorage langsung dapat delay baru.
+  * lab.html: teks status bar "DELAY ~85MS" → "DELAY ~24MS"; speed-seg label `Math.round(85*speedF)` → `Math.round(24*speedF)`.
+- Verifikasi E2E agent-browser:
+  * SWITCH→LAMP: pin di dt=22ms (dulu 91ms). PASS
+  * PULSE→LAMP: wire-to-lamp lag avg 15ms (dulu 63ms), sebagian besar 25ms. PASS
+  * Half Adder (6 gerbang): switch→output terakhir di dt=59ms (dulu ~510ms). PASS — rantai 6 gerbang ~8x lebih cepat.
+  * REGRESI 3 bug lama: perangkat baru kanvas kosong (tanpa toast pulihkan); hapus OR→LAMP padam seketika tanpa bangkit; reload→kabel langsung kedip (stuck=false, onCount=8/offCount=10). PASS
+  * bun run lint bersih; dev.log tanpa error; console browser bersih.
+
+Stage Summary:
+- Delay propagasi gerbang dikecilkan dari ~85ms → ~24ms (3.5x lebih cepat). Rantai 6 gerbang dari ~510ms → ~59ms.
+- Sinyal kini mengalir via kabel tanpa rasa "tertahan"; perambatan masih terlihat (sub-frame hingga 1 frame per gerbang) tetapi tidak memblok.
+- File berubah: src/lib/lab/engine.ts (2 titik: addNode + fromGraph), public/lab.html (status bar teks).
+- Tidak ada fitur baru; hanya penalaan parameter delay yang sudah ada.

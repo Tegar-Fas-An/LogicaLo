@@ -460,7 +460,7 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
   <div class="sb-item" id="statCounts">GERBANG 00 · KABEL 00</div>
   <div class="sb-item sb-hint">MESIN SIMULASI: SERVER · OTOMATIS DISIMPAN DI PERANGKAT · PIN → PIN = SAMBUNG · KLIK KANAN / TEKAN LAMA KOMPONEN = MENU · KLIK KABEL = PUTUS · SERET KOSONG = GESER · SCROLL / CUBIT = ZOOM · PANEL KOMPONEN BISA DIGULIR</div>
   <div class="sb-item" id="statSrv">SERVER · AKTIF</div>
-  <div class="sb-item sb-right"><span id="statDelay">DELAY ~85MS</span><span class="live-dot"></span><span>SIM AKTIF</span></div>
+  <div class="sb-item sb-right"><span id="statDelay">DELAY ~24MS</span><span class="live-dot"></span><span>SIM AKTIF</span></div>
 </footer>
 
 <div id="ctxMenu" role="menu">
@@ -1832,7 +1832,7 @@ document.querySelectorAll('.seg button').forEach(b=>{
     b.classList.add('act');
     speedF=parseFloat(b.dataset.f);
     document.documentElement.style.setProperty('--flowd',(0.5*speedF).toFixed(2)+'s');
-    statDelay.textContent=`DELAY ~${Math.round(85*speedF)}MS`;
+    statDelay.textContent=`DELAY ~${Math.round(24*speedF)}MS`;
   });
 });
 document.getElementById('presetSel').addEventListener('change',e=>{
