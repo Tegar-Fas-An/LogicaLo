@@ -852,3 +852,24 @@ Stage Summary:
 - Pin-dedup di advance tetap (idempotensi, bukan blocking).
 - File berubah: src/lib/lab/engine.ts (3 titik: _firePulse, _sendOutput; advance pin-path tetap).
 - Tidak ada fitur baru; tidak ada perubahan klien.
+
+---
+Task ID: 14
+Agent: Z.ai Code (main)
+Task: Revert Task 13 (no-op). Jawab jujur pertanyaan arsitektur user: "apakah beneran independen atau ala-ala di 1 program?"
+
+Work Log:
+- Revert Task 13: _firePulse kembali `if(node.out!==val)`; _sendOutput kembali `if(w.value!==node.out)`. Alasan: guard tersebut SELALU lolos di praktik (val=!out untuk PULSE; toggle selalu ubah out sehingga wire beda) → perubahan no-op, hanya hapus penjaga idempotensi yang berguna untuk edge case (invert/rewire). Kode kembali jujur.
+- Jawaban arsitektur (jujur): mesin simulasi = 1 program sequential (Node.js event loop). advance() memproses event heap satu per satu di while-loop. Objek TIDAK berjalan sebagai actor/worker paralel.
+- TAPI: ini BUKAN sumber blocking. Bukti empiris (agent-browser):
+  * SWITCH→OR→LAMP: switch@0 → pin(OR)@85ms → pin(LAMP)@170ms. Perambatan instan di server (microsecond), 85ms = delay gerbang SIMULATED, bukan processing.
+  * Rapid toggle 5x@150ms: 5 pin event, tiap ~61ms setelah toggle, final state benar. Klien kejar semua.
+  * PULSE running + toggle SWITCH→OR→LAMP: switch@0 → lamp@65ms. PULSE TIDAK mengganggu/memblok saklar.
+  * Event count per tick: 18 (6 out + 6 wire + 6 pin untuk PULSE 2Hz@50% over 1500ms). No storm.
+- Kenapa "independen paralel" tidak akan bantu: delay 85ms = waktu simulasi (sengaja, agar propagasi terlihat). Processing sebenarnya instan. Buat tiap gerbang jadi worker paralel → tetap 85ms karena delay itu dijadwalkan, bukan dihitung.
+- "Lag saat masuk ke objek lain" = delay propagasi gerbang (85ms/gerbang). Itu inti simulator logika. Cara kurangi: kecilkan delay (pernah ditolak user) atau hapus total (rusak konsep simulasi).
+
+Stage Summary:
+- Task 13 di-revert (no-op). engine.ts kembali ke state Task 12 (yang benar: empty-batch nextBase fix).
+- Mesin = sequential, benar untuk simulator logika. Tidak ada blocking antar objek — server pre-compute seluruh timeline instan, klien hanya mainkan ulang.
+- Delay 85ms/gerbang = simulated propagation, bukan processing bottleneck. Independensi paralel tidak akan mengurangi.

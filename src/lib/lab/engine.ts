@@ -322,17 +322,19 @@ export class Circuit {
 
   /** Terapkan toggle keluaran PULSE + sebarkan ke kabel, lalu jadwalkan
    *  toggle berikutnya (osilator tak pernah berhenti). Selang menuju
-   *  toggle berikutnya = durasi fase BARU sesuai duty cycle.
-   *  Setiap objek independen: val = !out (tembak 1/0 mentah), tanpa cek
-   *  kondisi lama — agar perambatan tidak saling memblokir. */
+   *  toggle berikutnya = durasi fase BARU sesuai duty cycle. */
   private _firePulse(node: LabNode, t: number, tr: number, val: number, events: SimEvent[]): void {
-    node.out = val;
-    events.push({ t: tr, kind: 'out', node: node.id, value: val });
-    for (const w of node.outWires) {
-      w.value = val;
-      events.push({ t: tr, kind: 'wire', wire: w.id, value: val });
-      const tgt = this.nodes.get(w.to);
-      if (tgt) this.schedule(tgt, w.toPin, val, t + this._delayOf(tgt));
+    if (node.out !== val) {
+      node.out = val;
+      events.push({ t: tr, kind: 'out', node: node.id, value: val });
+      for (const w of node.outWires) {
+        if (w.value !== val) {
+          w.value = val;
+          events.push({ t: tr, kind: 'wire', wire: w.id, value: val });
+          const tgt = this.nodes.get(w.to);
+          if (tgt) this.schedule(tgt, w.toPin, val, t + this._delayOf(tgt));
+        }
+      }
     }
     this._schedulePulse(node, t + (val === 1 ? this._pulseHighMs(node) : this._pulseLowMs(node)));
   }
@@ -377,15 +379,15 @@ export class Circuit {
     return [events, hasMore];
   }
 
-  /** Sebarkan keluaran node saat ini ke semua kabelnya (t = 0).
-   *  Setiap kabel independen — selalu tembak event wire tanpa cek nilai
-   *  lama, agar objek tidak saling memblokir. */
+  /** Sebarkan keluaran node saat ini ke semua kabelnya (t = 0). */
   private _sendOutput(node: LabNode, ev: SimEvent[]): void {
     for (const w of node.outWires) {
-      w.value = node.out;
-      ev.push({ t: 0.0, kind: 'wire', wire: w.id, value: node.out });
-      const tgt = this.nodes.get(w.to);
-      if (tgt) this.schedule(tgt, w.toPin, node.out, this.t0 + this._delayOf(tgt));
+      if (w.value !== node.out) {
+        w.value = node.out;
+        ev.push({ t: 0.0, kind: 'wire', wire: w.id, value: node.out });
+        const tgt = this.nodes.get(w.to);
+        if (tgt) this.schedule(tgt, w.toPin, node.out, this.t0 + this._delayOf(tgt));
+      }
     }
   }
 
