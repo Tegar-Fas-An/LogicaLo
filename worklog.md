@@ -735,3 +735,34 @@ Stage Summary:
 - Semua error lama dibereskan DI AKAR, bukan ditambal: (1) restore-latest dihapus → privasi perangkat; (2) model render/timing = model lama persis → wire PULSE kedip, tidak ada nilai tertahan; (3) persistensi DB per-CID → restart server aman.
 - Tidak ada mesin grid, tidak ada replay overlap, tidak ada NO_RETRY/resync — semua kompleksitas tambalan era v2.5–2.7 tidak dibawa ke migrasi ulang.
 - Watermark verifikasi user: "LogicaLo · MESIN SERVER · v2.1" di pojok kanvas.
+
+---
+Task ID: 10
+Agent: Z.ai Code (main)
+Task: Perbaikan 3 bug yang dilaporkan user: (1) perangkat baru muncul "rangkaian dipulihkan dari server", (2) lampu tertahan setelah hapus gerbang, (3) kabel output PULSE tertahan menyala. Larangan: jangan tambah fitur/teks yang tidak perlu.
+
+Work Log:
+- Diagnosa akar #1 (server restore): DB Prisma berisi 51+ rangkaian hasil migrate-lab.ts + autosave. localStorage peramban user masih punya CID lama (logiclab_circuit) yang menunjuk ke salah satu rangkaian itu → server pulihkan → toast "dipulihkan dari server" muncul. Ini melanggar kesepakatan Task 5: server tidak punya rangkaian, simpanan per-perangkat di localStorage (key logiclab_graph_v1).
+- Diagnosa akar #2 (lampu tertahan): applyServerEvent cabang 'pin' menerapkan acara pin meski pin tujuan sudah tak punya kabel (topologi berubah via hapus/lepas/rewire). Acara pin basi dari batch tick LAMA yang masih dimainkan playTimeline menyalakan kembali lampu yang sudah dipadamkan detachWireLocal.
+- Diagnosa akar #3 (kabel pulse tertahan menyala): rebuildAll memakai wd.value dari graph tersimpan sebagai nilai awal kabel — bisa basi (mis. PULSE out=0 saat ini tapi wd.value=1) → kabel terlihat menyala hingga toggle pertama; setelah reload dapat terasa "tertahan".
+- Perbaikan #1 (arsitektur persistensi per-perangkat, bukan server):
+  * DB dipurge TOTAL (DELETE FROM LabCircuit) — /api/saves kini [] .
+  * hub.ts: handleSession(cid, graph) — CID di memori dipakai ulang; jika tidak, bangun Circuit ephemeral dari graph klien (atau kosong). TIDAK ADA baca/tulis DB. processCommand tanpa autosave. touch() evict tanpa storeSave. listSaves() kembalikan [].
+  * /api/session/route.ts: teruskan body.graph ke handleSession.
+  * lab.html: CID_KEY 'logiclab_circuit' diganti GRAPH_KEY 'logiclab_graph_v1'. Session init: baca graph dari localStorage, kirim {graph} ke /api/session. CID hanya di JS (tidak disimpan ke localStorage). toast "Rangkaian terakhir dipulihkan dari server" dihapus. persistGraph() (debounce 400ms) simpan snapGraph() ke localStorage setelah setiap perintah.
+- Perbaikan #2 (filter acara basi): applyServerEvent cabang 'pin' kini `if(!n.inWires[ev.pin])return;` — acara pin pada pin yang kabelnya sudah lepas diabaikan, lampu/gerbang tidak dinyalakan ulang. detachWireLocal juga kini reset t.inVals[pin]=0 + padamkan badan LAMP seketika.
+- Perbaikan #3 (sumber kebenaran tunggal wire): rebuildAll kini set nilai awal kabel = from.out (keluaran sumber saat ini), bukan wd.value basi.
+- Pembersihan teks: page.tsx blok komentar migrasi dipangkas menjadi minimal. statSrv default "SERVER · DB ✓" → "SERVER · AKTIF"; hint bar "AUTOSAVE DB" → "OTOMATIS DISIMPAN DI PERANGKAT"; flashSaved "TERDISIMPAN ✓". toast sambutan "Selamat datang..." dihapus.
+- Verifikasi E2E agent-browser:
+  * Perangkat BARU (localStorage dibersihkan): gates=0, wires=0, hanya key logiclab_graph_v1 (kosong), TIDAK ada toast, /api/saves=[] . PASS
+  * Isolasi perangkat: device A merangkai PULSE→LAMP; device B (localStorage dibersihkan) → kanvas KOSONG, tidak ada toast, tidak ada kebocoran. PASS
+  * PULSE→LAMP: kabel & lampu berkedip sinkron (on/off seimbang ~50%, pola periodik stabil). PASS
+  * Hapus gerbang OR yang memberi LAMP (saat OR.out=1): lampu PADAM seketika (inVals [0]), TIDAK bangkit lagi setelah 1,2 dtk + sampling 1,5 dtk (revived=false). PASS
+  * Reload (restore dari localStorage): graph pulih, kabel langsung berkedip (onCount=10/offCount=8, stuck=false) — tidak tertahan menyala. PASS
+  * bun run lint bersih; dev.log tanpa error; console browser bersih (hanya HMR).
+
+Stage Summary:
+- 3 bug dibereskan di akar, bukan ditambal: (1) persistensi kini per-perangkat di localStorage — server ephemeral, DB kosong; (2) acara pin basi disaring berdasar topologi lokal kini; (3) nilai awal kabel turun dari keluaran sumber.
+- Tidak ada fitur baru, tidak ada teks tambahan — justru blok komentar page.tsx dan toast sambutan dipangkas.
+- Watermark tetap v2.1 (tidak dibump — user minta jangan tambah yang tidak perlu).
+- File berubah: src/lib/lab/hub.ts (tulis ulang), src/app/api/session/route.ts, public/lab.html (6 titik), src/app/page.tsx (pangkas komentar).

@@ -1,4 +1,4 @@
-/* LOGIKA/LAB — POST /api/session : buat / pulihkan sesi rangkaian. */
+/* LOGIKA/LAB — POST /api/session : buat sesi rangkaian ephemeral. */
 
 import { NextResponse } from 'next/server';
 import { handleSession } from '@/lib/lab/hub';
@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: Request) {
   try {
     const body = await readJsonBody(req);
-    const res = await handleSession(body.circuit);
+    const res = await handleSession(body.circuit, body.graph);
     return NextResponse.json(res, { headers: noStore });
   } catch (e) {
     return errorResponse(e);

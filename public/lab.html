@@ -458,8 +458,8 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
 
 <footer id="statusbar">
   <div class="sb-item" id="statCounts">GERBANG 00 · KABEL 00</div>
-  <div class="sb-item sb-hint">MESIN SIMULASI: SERVER · AUTOSAVE DB · PIN → PIN = SAMBUNG · KLIK KANAN / TEKAN LAMA KOMPONEN = MENU · KLIK KABEL = PUTUS · SERET KOSONG = GESER · SCROLL / CUBIT = ZOOM · PANEL KOMPONEN BISA DIGULIR</div>
-  <div class="sb-item" id="statSrv">SERVER · DB ✓</div>
+  <div class="sb-item sb-hint">MESIN SIMULASI: SERVER · OTOMATIS DISIMPAN DI PERANGKAT · PIN → PIN = SAMBUNG · KLIK KANAN / TEKAN LAMA KOMPONEN = MENU · KLIK KABEL = PUTUS · SERET KOSONG = GESER · SCROLL / CUBIT = ZOOM · PANEL KOMPONEN BISA DIGULIR</div>
+  <div class="sb-item" id="statSrv">SERVER · AKTIF</div>
   <div class="sb-item sb-right"><span id="statDelay">DELAY ~85MS</span><span class="live-dot"></span><span>SIM AKTIF</span></div>
 </footer>
 
@@ -532,7 +532,7 @@ async function post(path,body){
   if(!r.ok||(j&&j.ok===false))throw new Error((j&&j.error)||('HTTP '+r.status));
   return j||{};
 }
-const CID_KEY='logiclab_circuit';
+const GRAPH_KEY='logiclab_graph_v1'; /* simpan graph per-perangkat di browser */
 let CID=null,META={eq:{},invert:{},truth:{},presets:{}},LAST_MORE=false,HORIZON=1500;
 let q=Promise.resolve();          /* antrian perintah — menjamin urutan */
 const tlTimers=new Set();let tickTimer=null;   /* pemutar timeline event */
@@ -548,8 +548,16 @@ function cancelTickChain(){ /* batalkan rantai tick SAJA — timer denyut yang
 }
 function flashSaved(){
   const el=document.getElementById('statSrv');if(!el)return;
-  el.classList.add('lit');el.textContent='SERVER · TERSIMPAN ✓';
-  setTimeout(()=>{el.classList.remove('lit');el.textContent='SERVER · DB ✓';},1400);
+  el.classList.add('lit');el.textContent='TERDISIMPAN ✓';
+  setTimeout(()=>{el.classList.remove('lit');el.textContent='SERVER · AKTIF';},1100);
+}
+let persistTimer=null;
+function persistGraph(){ /* simpan graph saat ini ke localStorage per-perangkat */
+  if(persistTimer)clearTimeout(persistTimer);
+  persistTimer=setTimeout(()=>{
+    persistTimer=null;
+    try{localStorage.setItem(GRAPH_KEY,snapGraph());flashSaved();}catch(_){/* abaikan */}
+  },400);
 }
 function send(cmd,args){
   const run=()=>{
@@ -563,7 +571,7 @@ function send(cmd,args){
          pengguna, bukan di ujung jendela tick, sehingga denyut PULSE tidak
          melompat tiap ada perintah lain (bug tekan-saklar-lain) */
       vlag:vlagUsed}).then(res=>{
-    if(res.circuitId){CID=res.circuitId;try{localStorage.setItem(CID_KEY,CID);}catch(_){/* abaikan */}}
+    if(res.circuitId)CID=res.circuitId;
     if(res.horizon)HORIZON=res.horizon;
     LAST_MORE=!!res.hasMore;
     /* JANGKARKAN batch jawaban ke grid lama: t=0 jawaban (titik eksekusi
@@ -577,7 +585,7 @@ function send(cmd,args){
     /* keep=true bila memang ada pemutaran berjalan: timer denyut tertunda
        TETAP hidup dan batch jawaban menyambung mulus ke grid yang sama */
     playTimeline(res.events||[],anchor,tlTimers.size>0||tickTimer!==null);
-    if(res.saved)flashSaved();
+    persistGraph(); /* simpan graph ke localStorage per-perangkat */
     return res;
   }).catch(err=>{toast('Server: '+err.message);});
   };
@@ -642,6 +650,10 @@ function applyServerEvent(ev){
   switch(ev.kind){
     case 'pin':{
       if(!n)return;
+      /*acara pin basi usang: bila pin tujuan tak lagi diisi kabel (topologi
+        berubah — hapus/lepas/rewire), acara dari batch lama HARUS diabaikan
+        agar lampu/gerbang tidak "tertahan" bernilai lama.*/
+      if(!n.inWires[ev.pin])return;
       n.inVals[ev.pin]=ev.value;
       const pe=n.pinEls[ev.pin];if(pe)pe.classList.toggle('on',ev.value===1);
       if(n.type==='LAMP')n.el.classList.toggle('on',ev.value===1);
@@ -971,8 +983,10 @@ function detachWireLocal(w){
   if(f)f.outWires=f.outWires.filter(x=>x!==w);
   if(t&&t.inWires[w.toPin]===w){
     t.inWires[w.toPin]=null;
+    t.inVals[w.toPin]=0; /*reset nilai pin tujuan — lampu/gerbang tidak tertahan*/
     t.pinEls[w.toPin].classList.add('empty');
     t.pinEls[w.toPin].classList.remove('on');
+    if(t.type==='LAMP')t.el.classList.remove('on'); /*padamkan badan lampu seketika*/
   }
   if(w.el)w.el.g.remove();
 }
@@ -1380,7 +1394,9 @@ function rebuildAll(g,fit){
     const from=gates.get(wd.from),to=gates.get(wd.to);
     if(!from||!to)return;
     if(wd.toPin<0||wd.toPin>=to.inWires.length||to.inWires[wd.toPin])return;
-    const w={id:wd.id,from:wd.from,to:wd.to,toPin:wd.toPin,value:wd.value||0,el:null};
+    /*nilai awal kabel = keluaran SUMBER saat ini (sumber kebenaran tunggal)
+      — mencegah kabel "tertahan menyala" dari nilai graph yang basi*/
+    const w={id:wd.id,from:wd.from,to:wd.to,toPin:wd.toPin,value:from.out||0,el:null};
     wires.set(w.id,w);from.outWires.push(w);to.inWires[wd.toPin]=w;
     to.pinEls[wd.toPin].classList.remove('empty');
     buildWireEl(w);positionWire(w);applyWireVisual(w);
@@ -1864,21 +1880,21 @@ function kickClock(){
     }).catch(()=>{});
   }
 }
-/* sesi: pulihkan rangkaian terakhir dari server (SQLite) */
+/* sesi: bangun dari graph per-perangkat di localStorage (server ephemeral) */
 (async()=>{
   try{
-    const s=await post('/api/session',{circuit:localStorage.getItem(CID_KEY)||null});
+    let savedGraph=null;
+    try{savedGraph=JSON.parse(localStorage.getItem(GRAPH_KEY)||'null');}catch(_){savedGraph=null;}
+    const s=await post('/api/session',{graph:savedGraph});
     CID=s.circuitId;
-    try{localStorage.setItem(CID_KEY,CID);}catch(_){/* abaikan */}
     if(s.meta)META=Object.assign(META,s.meta);
     const hasG=s.graph&&s.graph.nodes&&s.graph.nodes.length;
     rebuildAll(s.graph||{nodes:[],wires:[]},!!hasG);
     if(hasG)kickClock();
-    if(hasG)setTimeout(()=>toast('Rangkaian terakhir dipulihkan dari server.'),900);
+    persistGraph(); /* pastikan graph kosong tertulis bila perangkat baru */
   }catch(err){
     toast('Tidak dapat menghubungi server simulasi — '+err.message);
   }
-  setTimeout(()=>toast('Selamat datang di LogicaLo — mesin simulasi berjalan di server; kirim sinyal 1 dan lihat pulsa merambat.'),400);
 })();
 </script>
 </body>
