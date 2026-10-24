@@ -930,3 +930,21 @@ Stage Summary:
 - Savepoint v3.0-independent tersimpan di git (commit 7c78bf1 + annotated tag).
 - Cara balik kalau error: `git checkout v3.0-independent -- public/lab.html src/lib/lab/` (file simulasi) atau `git checkout v3.0-independent` (full).
 - Status saat ini: semua bug fix terkunci, sim independen paralel jalan stabil.
+
+---
+Task ID: 17
+Agent: main (Z.ai)
+Task: Push project ke GitHub repo Tegar-Fas-An/LogicaLo via PAT user
+
+Work Log:
+- Verifikasi fine-grained PAT user (scope: repo LogicaLo, Contents RW)
+- Cek repo: private, kosong, branch main
+- Bersihkan git tracking: upload/, tool-results/, download/, db/, tests/, __pycache__ (229 -> 103 file)
+- Untrack .env (isinya cuma DATABASE_URL lokal, tanpa secret)
+- Push main + tag v3.0-independent ke GitHub
+
+Stage Summary:
+- Kode lengkap ada di github.com/Tegar-Fas-An/LogicaLo (private)
+- Savepoint tag v3.0-independent ikut ter-push
+- Token tidak tersimpan di .git/config (push one-shot URL)
+- User perlu revoke token setelah ini + lanjut deploy Vercel
