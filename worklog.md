@@ -593,3 +593,35 @@ Stage Summary:
 - Prinsip baru: KABEL = sumber kebenaran nilai pin saat pemulihan; snapshot inVals hanya advisory.
 - Semua jalur pemulihan (reload, resync lost-session, undo/redo, DB legacy) kini merekonsiliasi penuh + menyinkronkan visual klien via event t=0.
 - Catatan: PULSE/vlag, ritme kedip (250ms), model ujung kabel 2y tidak disentuh. Keanehan lama tetap: histCommit startup menulis graph kosong ke LS; add_node async.
+
+---
+Task ID: 6
+Agent: Z.ai Code (main)
+Task: Root-cause fix — mesin logika tidak jalan (OR/AND/NOT mati, LAMPU & gerbang menyimpan nilai 1 tanpa kabel)
+
+Work Log:
+- Telusur laporan user (screenshot: GERBANG 03, KABEL 00, LAMPU MENYALA (1)) — nilai hantu, bukan tabel LOGIC.
+- Baca penuh hub.ts, engine.ts, bandingkan dengan engine.py referensi; temukan if bermasalah sesuai dugaan user.
+- Akar masalah (3 lapis):
+  1) engine.ts advance(): `if (node.type === 'LAMP') continue;` → out lampu TIDAK PERNAH dihitung ulang oleh event pin (state mesin basi, tak ada event 'out' lampu).
+  2) engine.ts fromGraph(): rekonsiliasi hanya menimpa pin ber-kabel (`if (w)`) — pin tanpa kabel dipercaya mentah dari snapshot → nilai hantu lolos; nilai kabel sumber SWITCH/PULSE juga dipercaya mentah (kabel 0 padahal saklar ON setelah sesi lost → "input 1, output 0").
+  3) lab.html detachWireLocal()/rewire(): lepas kabel optimistik TIDAK menol-kan inVals pin tujuan & TIDAK mematikan lampu — koreksi 100% bergantung event reset server (t≈85ms) yang bisa hilang (lost/network error, tanpa retry karena NO_RETRY) → lampu nyangkut MENYALA selamanya, tak ada jalur pemulihan.
+- Perbaikan:
+  - engine.ts advance(): LAMP ikut dihitung (`nv = LAMP ? inVals[0] : LOGIC[type](inVals)`) + event out + propagasi.
+  - engine.ts fromGraph(): pin tanpa kabel WAJIB 0 (`n.inVals[pin] = w ? w.value : 0`); nilai kabel SWITCH/PULSE diturunkan dari out sumber.
+  - lab.html detachWireLocal(): `t.inVals[pin]=0` + lampu mati segera; rewire(): paritas untuk target lama.
+  - lab.html applyServerEvent 'out': ikut toggle visual LAMP (jalur koreksi server).
+  - Watermark v2.4 → v2.5.
+- Verifikasi E2E agent-browser (1280×800, iframe contentWindow.eval):
+  - Saklar→OR→Lampu, toggle ON: OR inVals [1,0] → out 1 → lampu nyala. PASS
+  - HAPUS OR (repro user): KABEL 00, lampu el_on=false, inVals [0] — padam, tidak nyangkut. PASS
+  - Sambung ulang→nyala; OFF→padam; ON→nyala lagi. PASS
+  - NOT: in 1 → out 0 → lampu padam. AND: [1,1] → out 1 → lampu nyala. PASS
+  - Reload halaman: pulih konsisten (saklar ON, kabel 1, lampu nyala) tanpa hantu. PASS
+  - Console/error kosong; semua /api/command & /api/tick 200; kanvas uji dibersihkan.
+
+Stage Summary:
+- Simulasi logika hidup total: OR/AND/NOT (dan gerbang lain via tabel LOGIC yang terbukti benar) mengevaluasi dan merambat.
+- Nilai hantu dimusnahkan di 3 lapis: model klien (lepas kabel = pin 0), mesin (out lampu koheren), pemulihan (pin tanpa kabel = 0, kabel akar = out sumber).
+- public/lab.html v2.5; engine.ts tetap 1:1 semantik Python kecuali 3 penguatan di atas.
+- Tidak ada perubahan kontrak API, tidak ada perubahan skema DB.

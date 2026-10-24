@@ -359,8 +359,11 @@ export class Circuit {
       node.inVals[pin] = val;
       const tr = r1(Math.max(0.0, t - this.t0));
       events.push({ t: tr, kind: 'pin', node: nid, pin, value: val });
-      if (node.type === 'LAMP') continue;
-      const nv = LOGIC[node.type](node.inVals);
+      /* LAMP ikut dihitung: out lampu = pin masukannya. Dulu LAMP di-skip
+         (continue) sehingga out lampu di mesin TIDAK PERNAH berubah oleh
+         event pin — keadaan mesin basi, event 'out' lampu tak pernah ada,
+         dan koreksi visual klien (resync/rekonsiliasi) kehilangan landasan. */
+      const nv = node.type === 'LAMP' ? (node.inVals[0] ? 1 : 0) : LOGIC[node.type](node.inVals);
       if (nv !== node.out) {
         node.out = nv;
         events.push({ t: tr, kind: 'out', node: nid, value: nv });
@@ -828,7 +831,14 @@ export class Circuit {
       if (!wid || c.wires.has(wid)) continue;
       const w: LabWire = {
         id: wid, from: srcN.id, to: dst.id, toPin: pin,
-        value: Math.trunc(Number(wd.value ?? srcN.out) || 0),
+        /* Nilai kabel SUMBER AKAR (SWITCH/PULSE) diturunkan dari out-nya —
+         out saklar deterministik dari `on`, dan snapshot klien bisa membawa
+         nilai kabel basi (saklar dibalik saat sesi lost → event kabel tak
+         pernah sampai). Dulu wd.value dipercaya mentah-mentah → kabel 0
+         menancap di pin padahal saklar ON → "input 1, output gerbang 0". */
+        value: (srcN.type === 'SWITCH' || srcN.type === 'PULSE')
+          ? srcN.out
+          : Math.trunc(Number(wd.value ?? srcN.out) || 0),
       };
       c.wires.set(wid, w);
       srcN.outWires.push(w);
@@ -850,7 +860,10 @@ export class Circuit {
        kabelnya. Derive inVals dari kabel, lalu hitung ulang out LAMP/gerbang. */
     for (const n of c.nodes.values()) {
       n.inWires.forEach((w, pin) => {
-        if (w) n.inVals[pin] = w.value;
+        /* KABEL = sumber kebenaran pin ber-kabel; pin TANPA kabel WAJIB 0 —
+         jangan pernah percaya inVals snapshot (nilai hantu): dulu pin lepas
+         dipertahankan → OR/LAMPU menggantung di 1 tanpa kabel selamanya. */
+        n.inVals[pin] = w ? w.value : 0;
       });
     }
     for (const n of c.nodes.values()) {
