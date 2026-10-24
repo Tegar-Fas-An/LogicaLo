@@ -7,11 +7,21 @@ export const metadata: Metadata = {
 
 export default function Home() {
   return (
-    <iframe
-      src="/lab.html"
-      title="LogicaLo — Simulator Gerbang Logika"
-      className="fixed inset-0 h-full w-full border-none bg-[#EDF2E3]"
-      allow="fullscreen"
-    />
+    <>
+      <section className="sr-only">
+        <h1>LogicaLo — Simulator Gerbang Logika</h1>
+        <p>
+          Simulator gerbang logika di browser: susun saklar, gerbang AND, OR, NOT, XOR, XNOR, NAND,
+          NOR, pembangkit pulsa (PULSE), dan lampu indikator (LAMP), lalu hubungkan dengan kabel
+          untuk melihat sinyal mengalir secara real-time.
+        </p>
+      </section>
+      <iframe
+        src="/lab.html"
+        title="LogicaLo — Simulator Gerbang Logika"
+        className="fixed inset-0 h-full w-full border-none bg-[#EDF2E3]"
+        allow="fullscreen"
+      />
+    </>
   );
 }
