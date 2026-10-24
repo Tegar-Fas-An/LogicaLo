@@ -705,3 +705,33 @@ Stage Summary:
 - LogicaLo kembali 100% ke versi yang user sebut "paling nyaman": backend = mesin Python asli (engine.py, TIDAK diport), UI = static/index.html asli (watermark MESIN PYTHON · v2.0), URL khas /lab?XTransformPort=3001, autosave SQLite per-CID-browser.
 - Seluruh artefak migrasi Next.js (engine.ts/hub.ts/lab.html/API lab) DIHAPUS dari tree — tetap dapat dihidupkan kembali dari git bila suatu saat diperlukan.
 - Tidak ada perubahan pada mini-service, gateway, dan DB. Rangkaian lama user otomatis balik di browser mereka (CID masih di localStorage).
+---
+Task ID: 9
+Agent: Z.ai Code (main)
+Task: MIGRASI ULANG — kembalikan LogicaLo ke dalam Next.js (publishable), TANPA mengulang error migrasi pertama. Referensi kestabilan = mesin Python lama (yang user sebut "paling nyaman").
+
+Work Log:
+- Diagnosa "site can't be reached": mini-service Python masih hidup di :3001 dan gateway sehat; masalahnya arsitektur rollback — app publish/preview hanya mengekspos Next.js :3000, mini-service tidak ikut ter-deploy. Kesimpulan: lab HARUS hidup di dalam Next.js.
+- Basis migrasi ulang: file migrasi PERDANA commit 5bef87f (pristine, sebelum tambal-sulam Task 5/6/7) di-restore utuh: src/lib/lab/{engine,hub,http,presets}.ts, 8 API routes, public/lab.html, scripts/migrate-lab.ts, prisma/schema.prisma, page.tsx (iframe /lab.html).
+- AUDIT KELUNTARAN 5 lapis:
+  1) public/lab.html vs static/index.html: hanya beda teks kosmetik (watermark "MESIN SERVER · v2.1", status bar) — NOL divergensi logika. Model render = model lama persis (lampu dari event pin, kabel dari event wire, saklar optimistik).
+  2) engine.ts vs engine.py (701 lbr): audit manual baris-per-baris → faithful 1:1 (schedule/seq politics, advance, osilator PULSE duty, fromGraph, set_graph, run_command vlag).
+  3) BUkti kuat: DIFFERENTIAL TEST engine.py vs engine.ts — 321 langkah acak deterministik (add/connect/toggle/tick/set_freq/set_duty/delete/disconnect/invert/rewire/move/load_preset/clear + vlag acak, PRNG dipatch identik): HASIL IDENTIK 100% (0 mismatch, termasuk 144 kasus ApiError — pesan error pun sama). Artefak: upload/diffeng/{gen.ts,pyrun.py,tsrun.ts,cmp.ts}.
+  4) hub.ts vs index.py: DITEMUKAN AKAR BUG LAMA — handleSession versi migrasi perdana "memulihkan rangkaian TERAKHIR dari DB untuk perangkat tanpa CID" (pelanggaran privasi perangkat, pemicu Task 5 dan efek berantai tambal-sulam). DIPERBAIKI: paritas index.py — CID dikenal → pulihkan; CID kosong/tak dikenal → buat KOSONG BARU. storeLatestId dihapus.
+  5) API routes/http.ts/presets.ts/db.ts: kontrak respons identik index.py/store.py (ok/horizon/saved/circuitId, ApiError→400, LRU 80, dirty→autosave).
+- Data: bun run db:push (model LabCircuit) + scripts/migrate-lab.ts → 51 rangkaian lama SQLite pindah ke Prisma (termasuk rangkaian lama user; CID di browser user otomatis menunjuk kembali).
+- E2E agent-browser via gateway (jalur asli user):
+  - Perangkat baru (localStorage dibersihkan) → KANVAS KOSONG (bug Task 5 mati di akar).
+  - PULSE→LAMP: kabel output PULSE KEDIP SINKRON lampu, pola periodik stabil 2Hz/50% duty, tanpa lag, tanpa kedip dobel (keluhan #1 era v2.6 tewas).
+  - SWITCH+PULSE→OR→LAMP: toggle ON→nyala; delete OR saat pulsa jalan → lampu padam, model klien bersih (inVals [0], kabel zero) (keluhan "nilai tertahan" tewas).
+  - Reload → rangkaian pulih via CID; Half Adder via UI → JUMLAH nyala/CARRY padam (tabel kebenaran benar).
+  - RESTART SERVER (memori kosong, terjadi 4×) → rangkaian pulih LENGKAP dari DB termasuk posisi saklar (bug "sesi hilang" era v2.5–2.7 tewas; fromGraph menanam ulang osilator).
+  - Kontrak error: ApiError → 400 (500 yang terlihat sekali = artefak hot-swap modul saat edit, hilang setelah HMR tenang).
+- Catatan ops PENTING: sandbox memiliki reaper yang membunuh proses background turunan tool-call dalam ~15–90 dtk (kontrol + instrumen sinyal membuktikan: SIGKILL senyap, tanpa trap; proses boot-time imun). Dev server :3000 kini harus dianggap "dikelola platform": bila preview menampilkan placeholder, jalankan lagi `bun run dev` di background. Tidak ada bug kode di balik kematian server saat pengujian ini.
+- bun run lint bersih. Kanvas browser ditinggal berisi Half Adder (contoh resmi), DB berisi 51 rangkaian per-CID.
+
+Stage Summary:
+- LogicaLo kembali fullstack di dalam Next.js (publishable, satu port), dengan JAMINAN paritas ke mesin Python lama: dibuktikan differential test identik 100%, bukan sekadar "mirip".
+- Semua error lama dibereskan DI AKAR, bukan ditambal: (1) restore-latest dihapus → privasi perangkat; (2) model render/timing = model lama persis → wire PULSE kedip, tidak ada nilai tertahan; (3) persistensi DB per-CID → restart server aman.
+- Tidak ada mesin grid, tidak ada replay overlap, tidak ada NO_RETRY/resync — semua kompleksitas tambalan era v2.5–2.7 tidak dibawa ke migrasi ulang.
+- Watermark verifikasi user: "LogicaLo · MESIN SERVER · v2.1" di pojok kanvas.
