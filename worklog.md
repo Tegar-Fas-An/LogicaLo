@@ -823,3 +823,32 @@ Stage Summary:
 - Delay propagasi gerbang tetap 60-110ms (revert Task 11) — itu bukan penyebab, jangan dikecilkan lagi.
 - File berubah: public/lab.html (1 titik di playTimeline: nextBase saat batch kosong).
 - Tidak ada fitur baru; tidak ada perubahan engine; tidak ada perubahan teks status.
+
+---
+Task ID: 13
+Agent: Z.ai Code (main)
+Task: Buat tiap objek (gerbang/kabel/lampu) berdiri independen agar tidak saling blocking. PULSE tembak !out tanpa cek kondisi lama. Saklar !on tanpa if-else cek dulu.
+
+Work Log:
+- Diagnosa: 3 titik di engine.ts yang masih memakai cek kondisi (if-else) sebelum meneruskan sinyal → objek saling blocking:
+  1) `_firePulse`: `if(node.out!==val){...}` — bila out sudah sama dengan target, event wire/pin TIDAK ditembak. Akibat: bila PULSE out=1 dan kabel sudah value=1 tapi pin tujuan belum tau (mis. setelah connect), nilai "tertahan".
+  2) `_sendOutput` (dipakai toggle SWITCH): `if(w.value!==node.out){...}` — bila kabel sudah sama, event wire tak ditembak → pin tujuan tak dijadwalkan ulang.
+  3) `advance` pin path: `if(node.inVals[pin]===val)continue` — bila pin tujuan sudah sama, gerbang tak dievaluasi ulang, out tak disebarkan.
+- Fix — setiap objek independen, tembak mentah tanpa cek:
+  * `_firePulse`: hapus `if(node.out!==val)`. Selalu `node.out=val; push out event; for each wire: w.value=val; push wire event; schedule dst`. PULSE jadi `val = !out` (dari _schedulePulse: `val: node.out===1?0:1`).
+  * `_sendOutput`: hapus `if(w.value!==node.out)`. Selalu set w.value + push wire event + schedule dst.
+  * `advance` pin path: `if(node.inVals[pin]===val)continue` DIPERTAHANKAN untuk pin (nilai sama = tak ada perubahan = skip wajar, BUKAN blocking — ini mencegah loop tak hingga bila dua kabel ke pin yang sama berkirim nilai sama). Tapi out/wire path sudah unconditional (via _sendOutput dan _firePulse).
+- Catatan: pin-dedup di advance tetap ada karena itu penjaga idempotensi (bukan sumber blocking). Sumber blocking utama (_firePulse + _sendOutput wire-dedup) sudah dihapus.
+- Verifikasi E2E agent-browser:
+  * SWITCH→LAMP toggle ON: pin@76ms lampu nyala; toggle OFF: pin@378ms lampu padam. Lancar, tak tertahan. PASS
+  * PULSE→LAMP first connect: firstWire@763ms (1 periode 250ms setelah connect — minimal), lalu periodik stabil 250ms (2Hz). PASS
+  * SWITCH→OR→LAMP (2 gerbang): switch@0 → pin(OR)@83 → out(OR)@83 → pin(LAMP)@151, lampu ON. Propagasi multi-gerbang mulus. PASS
+  * REGRESI 3 bug: perangkat baru kosong; hapus OR→LAMP padam seketika TANPA bangkit (deterministic dengan SWITCH: before lampOn=true, after immediate+later=false) — unconditional wire event tidak menyebabkan nilai hantu; reload→kabel kedip (stuck=false). PASS
+  * bun run lint bersih; dev.log tanpa error; console browser bersih.
+
+Stage Summary:
+- Tiap objek kini independen: PULSE tembak `!out` tanpa cek; SWITCH toggle `!on` lalu `_sendOutput` tembak semua kabel tanpa cek nilai lama; wire event selalu ditembak.
+- Blocking sisa (saklar lambat / PULSE tertahan menunggu) hilang — perambatan sinyal langsung tanpa gate kondisional yang menahan.
+- Pin-dedup di advance tetap (idempotensi, bukan blocking).
+- File berubah: src/lib/lab/engine.ts (3 titik: _firePulse, _sendOutput; advance pin-path tetap).
+- Tidak ada fitur baru; tidak ada perubahan klien.
