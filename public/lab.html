@@ -572,7 +572,7 @@ function resync(){
     if(g&&g.nodes&&g.nodes.length){
       const r=await post('/api/command',{circuit:CID,cmd:'set_graph',args:{graph:g},vlag:0});
       LAST_MORE=!!r.hasMore;
-      playTimeline(r.events||[],r.t0,tlTimers.size>0||tickTimer!==null);
+      playTimeline(r.events||[],0,tlTimers.size>0||tickTimer!==null);
       if(!r.hasMore)kickClock();
     }
   })().then(()=>{resyncP=null;},()=>{resyncP=null;});
@@ -582,8 +582,7 @@ function send(cmd,args){
   const run=()=>{
     let sentAt=0,vlagUsed=0;
     const exec=()=>{
-      sentAt=performance.now(); /* acuan vlag: seberapa jauh jam server
-        di depan titik pandang pengguna saat perintah dikirim */
+      sentAt=performance.now(); /* acuan grid: t=0 jawaban = saat KIRIM */
       vlagUsed=(tlTimers.size>0||tickTimer!==null)
         ?Math.max(0,Math.min(HORIZON,(batchEndReal-sentAt)/speedF))
         :0;
@@ -609,13 +608,17 @@ function send(cmd,args){
       }
       if(res.horizon)HORIZON=res.horizon;
       LAST_MORE=!!res.hasMore;
-      /* Batch jawaban dijangkarkan ke GRID BERDASAR waktu virtual absolut
-         (res.t0 dari server) — bukan ke saat-kirim: dulu t=0 batch (titik
-         eksekusi di masa lalu, clock−vlag) dijangkar ke sentAt sehingga
-         event molor ±vlag atau jendela virtual terputar ganda. */
+      /* JANGKARKAN batch jawaban ke grid lama: t=0 jawaban (titik eksekusi
+         perintah) wajib jatuh tepat di SAAT PERINTAH DIKIRIM pada grid yang
+         sedang diputar. Dulu pad=0 menjangkarkannya ke saat respons DATANG —
+         seluruh event mundur sejauh RTT jaringan (fetch+proxy+SQLite) tiap
+         ada perintah: denyut PULSE tersendat singkat tiap saklar ditekan dan
+         grid bergeser permanen +RTT. Bila vlag=0 (tak ada pemutaran) batch
+         memang mulai segar dari saat ini. */
+      const anchor=vlagUsed>0?(sentAt-performance.now()):0;
       /* keep=true bila memang ada pemutaran berjalan: timer denyut tertunda
          TETAP hidup dan batch jawaban menyambung mulus ke grid yang sama */
-      playTimeline(res.events||[],res.t0,tlTimers.size>0||tickTimer!==null);
+      playTimeline(res.events||[],anchor,tlTimers.size>0||tickTimer!==null);
       if(res.saved)flashSaved();
       markDirty(); /* autosave browser: keadaan terbaru ditulis ke localStorage */
       return res;
@@ -653,60 +656,20 @@ function clearTimeline(){
   tlTimers.forEach(clearTimeout);tlTimers.clear();
   if(tickTimer){clearTimeout(tickTimer);tickTimer=null;}
   tlEpoch++; /* /api/tick yang masih di jalan otomatis jadi usang */
-  gridT0=null; /* peta grid dibuang — batch berikutnya re-anchor segar */
 }
-/* PETA GRID (virtual→real): batch event mencakup jendela virtual
-   [t0, t0+HORIZON]; gridT0 = ujung virtual batch TERAKHIR yang dijadwalkan,
-   gridBase = real-time ketika ujung virtual itu tercapai. Batch lanjutan
-   (t0 = gridT0) dijangkar TEPAT di gridBase — dulu tiap respons perintah
-   di-re-anchor ke saat-kirim (anchor=sentAt) padahal t=0 batch = titik
-   eksekusi di MASA LALU (clock−vlag): akibatnya event molor ±vlag
-   (lampu mati sejenak setelah sambung/hapus) atau jendela virtual
-   terputar ganda (kedip lebih cepat dari frekuensi PULSE). */
-let gridT0=null,gridBase=0;
-function playTimeline(events,t0,keep){
+function playTimeline(events,pad,keep){
   if(keep)cancelTickChain();else clearTimeline();
-  const now=performance.now();
-  const evs=events||[];
-  let base=now,origin=0,advance=false;
-  if(typeof t0==='number'&&Number.isFinite(t0)){
-    if(gridT0===null||t0>gridT0+HORIZON+0.5){
-      /* mulai segar / ada gap: re-anchor ke sekarang (paritas perilaku lama) */
-      origin=t0;advance=true;
-    }else if(t0>=gridT0){
-      /* lanjutan berurutan: jatuhkan batch tepat di grid yang sedang diputar */
-      origin=t0;advance=true;
-      base=gridBase+(t0-gridT0)*speedF;
-    }else if(t0>gridT0-HORIZON-0.5){
-      /* TUMPANG-TINDIH (sebagian ATAU penuh) dengan jendela yang sedang
-         diputar — dulu batch penuh dibuang (dropAll) dan kalah pacu beberapa
-         ms saja = seluruh efek perintah hilang dari klien (kabel ada, nilai/
-         pin tak pernah diperbarui → lampu beku). Semua event adalah penetapan
-         nilai absolut → putar ulang AMAN: yang sudah tercapai jadi no-op
-         alami, yang baru kini merambat. Jatuhkan pada posisi grid sebenarnya
-         (ekstrapolasi mundur dari ujung grid); event yang tertinggal tembak
-         segera (schedEv mematok dt>=0). */
-      origin=t0;
-      base=gridBase-(gridT0-t0)*speedF;
-      advance=(t0+HORIZON>gridT0+0.5); /* majukan batas bila melampauinya */
-    }else{
-      /* basi lebih dari satu jendela (respons lama nyasar): mainkan segera,
-         jangan geser batas grid */
-      origin=t0;advance=false;
-    }
+  const t0=performance.now();
+  /* pad boleh NEGATIF: jawaban perintah dijangkarkan ke grid lama (t=0 =
+     titik eksekusi yg diputar pada saat perintah dikirim). Event yg sudah
+     lewat tetap aman — schedEv mematok dt>=0 (tembak segera, urut kronologis). */
+  const padMs=Number.isFinite(pad)?pad:0;
+  for(const ev of events){
+    schedEv(()=>applyServerEvent(ev),(ev.t*speedF)+padMs-(performance.now()-t0));
   }
-  for(const ev of evs){
-    const vt=(typeof t0==='number'?t0:0)+ev.t; /* waktu virtual absolut */
-    /* schedEv mematok dt>=0: event yang menurut grid sudah lewat tembak
-       segera, urut kronologis (bukan dibuang) */
-    schedEv(()=>applyServerEvent(ev),((vt-origin)*speedF)+base-now);
-  }
-  if(advance){
-    gridT0=t0+HORIZON;             /* ujung virtual batch ini */
-    gridBase=base+HORIZON*speedF;  /* real-time saat ujung itu tercapai */
-  }
-  /* ujung real-time jendela virtual kini — acuan vlag perintah berikutnya */
-  batchEndReal=gridBase;
+  /* ujung real-time jendela virtual ini — acuan vlag perintah berikutnya */
+  const nextBase=t0+padMs+HORIZON*speedF;
+  batchEndReal=nextBase;
   if(LAST_MORE){ /* masih ada event tertunda di server (osilator PULSE dsb.) */
     const ep=tlEpoch; /* rantai ini hanya sah selama epok tak berubah */
     /* BUG UTAMA "KEDIP LEBIH CEPAT DARI FREKUENSI": awal batch lanjutan
@@ -715,10 +678,10 @@ function playTimeline(events,t0,keep){
        jadi pad>0). Akibatnya tiap sambungan batch bergeser makin maju:
        1500 ms waktu virtual diputar hanya dalam ~wait ms waktu nyata dan
        denyut PULSE tampil ~1,4-2× lebih cepat dari frekuensinya. Kini
-       batch lanjutan diselaraskan ke ujung grid batch ini (gridBase) dan
-       tick diminta tepat waktu (~450 ms sebelum batch berikutnya),
+       batch lanjutan diselaraskan ke ujung grid batch ini (t0+pad+HORIZON)
+       dan tick diminta tepat waktu (~450 ms sebelum batch berikutnya),
        sehingga laju pemutaran selalu 1:1 dengan jam virtual server. */
-    const wait=Math.max(250,batchEndReal-performance.now()-450);
+    const wait=Math.max(250,nextBase-performance.now()-450);
     tickTimer=setTimeout(()=>{
       tickTimer=null;
       post('/api/tick',{circuit:CID}).then(res=>{
@@ -734,8 +697,9 @@ function playTimeline(events,t0,keep){
         if(res.horizon)HORIZON=res.horizon;
         LAST_MORE=!!res.hasMore;
         /* Sambung batch berikutnya TANPA membatalkan sisa timer batch ini
-           (keep=true) — t0 dari server menjangkarkannya ke grid yang sama */
-        playTimeline(res.events||[],res.t0,true);
+           (keep=true) — selaras ke nextBase (bukan ke saat-respons) agar
+           laju antarbatch selalu 1:1 dengan jam virtual. */
+        playTimeline(res.events||[],nextBase-performance.now(),true);
       }).catch(()=>{
         /* Jaringan tersendat (server restart, proxy gladi): JANGAN biarkan
            rantai tick mati diam-diam — pulsa & logika jadi beku sampai
@@ -750,7 +714,7 @@ function playTimeline(events,t0,keep){
             if(res.lost){resync().catch(()=>{});return;}
             if(res.horizon)HORIZON=res.horizon;
             LAST_MORE=!!res.hasMore;
-            playTimeline(res.events||[],res.t0,true);
+            playTimeline(res.events||[],0,true);
           }).catch(()=>{});
         },600);
       });
@@ -766,7 +730,10 @@ function applyServerEvent(ev){
       if(!n)return;
       n.inVals[ev.pin]=ev.value;
       const pe=n.pinEls[ev.pin];if(pe)pe.classList.toggle('on',ev.value===1);
-      if(n.type==='LAMP')n.el.classList.toggle('on',ev.value===1);
+      /* LAMPU TIDAK dirender di sini: badan lampu punya SATU sumber visual
+         (event 'out' di bawah). Dulu pin DAN out sama-sama men-toggle lampu
+         (dua jalur) — event yang telat/hilang di salah satu jalur membuat
+         lampu kedip aneh (flip-flop) saat PULSE berdenyut. */
       break;
     }
     case 'out':{
@@ -907,7 +874,7 @@ el('line',{class:'hint-line',x1:-26,y1:-34,x2:26,y2:-34},hintG);
 const ht1=el('text',{class:'hint-t1',y:-8},hintG); ht1.textContent='SERET KOMPONEN KE KANVAS';
 const ht2=el('text',{class:'hint-t2',y:14},hintG); ht2.textContent='sambungkan pin ○ — klik saklar — lihat pulsa merambat';
 const mark=el('text',{class:'wm-mark','text-anchor':'end'},svg);
-mark.textContent='LogicaLo · MESIN SERVER · SIMPAN OTOMATIS PER PERANGKAT · v2.6';
+mark.textContent='LogicaLo · MESIN SERVER · SIMPAN OTOMATIS PER PERANGKAT · v2.7';
 function layoutChrome(){
   hintG.setAttribute('transform',`translate(${svg.clientWidth/2} ${svg.clientHeight*0.46})`);
   mark.setAttribute('x',svg.clientWidth-14);
@@ -2002,7 +1969,7 @@ function kickClock(){
       if(res.lost){resync().catch(()=>{});return;}
       if(res.horizon)HORIZON=res.horizon;
       LAST_MORE=!!res.hasMore;
-      playTimeline(res.events||[],res.t0);
+      playTimeline(res.events||[]);
     }).catch(()=>{});
   }
 }

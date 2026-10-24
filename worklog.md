@@ -652,3 +652,31 @@ Stage Summary:
 - Simulasi kini akurat: kedipan PULSE sesuai frekuensi setelah sambung/hapus; efek perintah terlihat ≤ delay gerbang; tidak ada nilai tertahan.
 - Perubahan: hub.ts (+res.t0), engine.ts (+hist/_replayOverlap + reset hist), lab.html (playTimeline peta grid + cabang tumpang-tindih; hapus dropAll; v2.6).
 - Kontrak API bertambah field read-only `t0` pada respons command/tick — tidak memutus klien lama (t0 diabaikan bila tak ada).
+
+---
+Task ID: 7
+Agent: Z.ai Code (main)
+Task: Fix "WIRE pada output PULSE tidak mau berkedip + nilai delay jauh + error menjalar" — user minta model wire lama (v2.5) dikembalikan karena lebih stabil.
+
+Work Log:
+- Diagnosa agent-browser (instrumen applyServerEvent/playTimeline/schedEv + sampler 100ms):
+  1) Repro akar keluhan: setelah connect PULSE→LAMP, visual KABEL ngedem ~1,7 dtk baru ikut kedip. Sebab: tepi-tegi pulsa di jendela virtual (exec, clock] sudah ke-fire SEBELUM kabel dibuat (heap sudah dikosongkan sampai clock), sedangkan nilai awal kabel = src.out di ujung jendela (masa depan virtual) → kabel kehilangan semua tepi itu sampai toggle berikutnya (≤ vlag + ½ periode).
+  2) Commit v2.6 (a3584bc) sudah mencoba memperbaiki ini lewat hist+_replayOverlap (sisi engine — benar), TAPI dipasangkan dengan "mesin grid" klien baru (gridT0/gridBase + anchoring res.t0) yang terbukti rapuh: batch tick dimainkan ~1250–1500 ms di luar gridnya → event wire/out/pin jatuh di posisi waktu yang salah → kedip aneh, nilai delay jauh, error menjalar ke mana-mana (persis laporan user).
+  3) Bug lama "lampu terlalu berkedip" (v2.5): badan LAMPU dirender dari DUA event (pin ~baris 732 DAN out ~baris 743) → event telat/hilang di salah satu jalur bikin flip-flop.
+- Perbaikan (kembalikan model lama + 2 tambalan minimal):
+  1) `git checkout 15d24a2 -- public/lab.html src/lib/lab/hub.ts` → klien & hub kembali PERSIS v2.5 (anchoring t=0 = saat-kirim, tanpa mesin grid; playTimeline(events,pad,keep)).
+  2) engine.ts DIAMBIL dari a3584bc (v2.6) HANYA untuk mesin hist+_replayOverlap (sisi server yang benar): jendela (exec, clock] di-replay lewat topologi baru saat connect/rewire/disconnect/delete_node/invert → kabel baru langsung menerima tepi yang terlewat → wire PULSE langsung kedip. Hub TIDAK diberi t0; klien TIDAK diberi mesin grid.
+  3) lab.html: LAMP single-source visual — case 'pin' tidak lagi men-toggle badan lampu; hanya event 'out' (server truth, ikut semua jalur rekonsiliasi) yang men-toggle. Watermark v2.5 → v2.7.
+- Verifikasi E2E agent-browser (session fresh):
+  1) PULSE→LAMP: kabel langsung kedip sinkron (200ms setelah connect; pulseOn==wireOn==16/40 sample; sebelumnya W ngedem 17 sample).
+  2) PULSE+SWITCH→OR→LAMP, toggle ON: wire switch +13 ms, pin OR +88 ms (t=88.2), lampu ON +159 ms; 4 dtk sampling → OR & LAMPU SOLID ON, badCount=0 (dulu chaos ~2 dtk dgn OR.inVals=[0,1] tapi OR.out=0).
+  3) delete_node OR saat pulse jalan: lampu mati segera & TIDAK bangkit lagi.
+  4) Reload: graph ter-restore (PULSE+LAMP+wire t1), wire langsung kedip lagu (wireOn 13/off 9, P-W selalu match).
+  5) bun run lint bersih; dev.log tanpa error; console browser bersih.
+- Catatan ops: flicker sesaat saat pengujian ternyata artefak hot-swap engine mid-session (instance Circuit lama tanpa field hist) — hilang setelah reload; bukan bug kode.
+
+Stage Summary:
+- Wire pada output PULSE kini kedip normal seperti wire lain (langsung saat connect & setelah reload).
+- Model timing/wire = model lama v2.5 (yang user anggap stabil); satu-satunya mesin baru yang dipertahankan adalah replay jendela hilang di engine (penyebab wire ngedem 1,7 dtk sudah hilang).
+- Lampu kini satu sumber visual (event out) → kedip dobel/flip-flop hilang.
+- Versi tampilan: v2.7. File berubah: public/lab.html (2 titik), src/lib/lab/engine.ts (hist+replay), src/lib/lab/hub.ts (identik v2.5).
