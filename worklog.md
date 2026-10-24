@@ -915,3 +915,18 @@ Stage Summary:
 - Delay 85ms per gerbang tetap (simulated propagation), tapi tiap propagasi = setTimeout independen — tidak saling tunggu, tidak ada gap batch 200ms.
 - File berubah: public/lab.html (sim engine + 9 handler di-hook + send fire-and-forget + session init).
 - Tidak ada perubahan engine.ts (server tetap untuk graph commands, meskipun tick-nya tak dipakai klien).
+
+---
+Task ID: 16
+Agent: Z.ai Code (main)
+Task: Savepoint v3.0 (independent parallel simulation engine). User minta simpan sebagai savepoint biar bisa balik kalau error lagi.
+
+Work Log:
+- git add -A + commit "LogicaLo v3.0: client-side independent simulation engine" (commit 7c78bf1).
+- git tag -a v3.0-independent — savepoint bermakna, bisa `git checkout v3.0-independent` untuk balik.
+- Working tree clean.
+
+Stage Summary:
+- Savepoint v3.0-independent tersimpan di git (commit 7c78bf1 + annotated tag).
+- Cara balik kalau error: `git checkout v3.0-independent -- public/lab.html src/lib/lab/` (file simulasi) atau `git checkout v3.0-independent` (full).
+- Status saat ini: semua bug fix terkunci, sim independen paralel jalan stabil.
