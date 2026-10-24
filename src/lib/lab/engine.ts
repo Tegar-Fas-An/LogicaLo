@@ -578,6 +578,7 @@ export class Circuit {
       const nt = this._node(args.to);
       const pin = Math.trunc(fnum(args.pin, 0));
       if (!(pin >= 0 && pin < nt.inVals.length)) throw new ApiError('Pin masukan tidak valid');
+      if (nt.id === w.from) throw new ApiError('Tidak bisa menyambung komponen ke dirinya sendiri');
       const ev: SimEvent[] = [];
       const oldDst = this.nodes.get(w.to);
       if (oldDst && oldDst.inWires[w.toPin] === w) {
@@ -667,6 +668,61 @@ export class Circuit {
       // Pada snapshot konsisten: nol event sama sekali (no-op murni).
       const ev: SimEvent[] = [];
       for (const n of this.nodes.values()) this._sendOutput(n, ev);
+      // SISI TUJUAN (pengaman lapis kedua): pin yang nilainya masih beda
+      // dari kabelnya WAJIB disusulkan (fromGraph sudah menurunkan inVals
+      // dari kabel, jadi normalnya no-op — ini melindungi jalur penukaran
+      // node/kabel langsung di masa depan). Tanpa ini pin basi = gerbang
+      // menghitung dari nilai hantu selamanya.
+      for (const n of this.nodes.values()) {
+        n.inWires.forEach((w, pin) => {
+          if (w && n.inVals[pin] !== w.value) {
+            this.schedule(n, pin, w.value, this.t0 + this._delayOf(n));
+          }
+        });
+      }
+      // SINKRON VISUAL KLIEN: klien membangun ulang kanvas dari snapshot-nya
+      // sendiri (buildNode memakai out/inVals snapshot), sedangkan mesin kini
+      // memegang keadaan yang SUDAH direkonsiliasi (pin dari kabel, gerbang
+      // dihitung ulang). Kondisi yang berbeda dari snapshot wajib dikirim
+      // sebagai event t=0 agar tampilan klien menyatu dengan keadaan mesin —
+      // tanpa ini pin out gerbang bisa tetap gelap padahal kabel/lampunya
+      // menyala (atau sebaliknya) sampai sinyal berikutnya berubah.
+      const snapG = (g as { nodes?: unknown; wires?: unknown }) || {};
+      const sNodes = new Map<string, { out: number; inVals: number[] }>();
+      for (const ndRaw of (Array.isArray(snapG.nodes) ? snapG.nodes : []) as unknown[]) {
+        const nd = (ndRaw || {}) as Record<string, unknown>;
+        const id = String(nd.id ?? '');
+        if (!id || sNodes.has(id)) continue;
+        const ivRaw = nd.inVals;
+        const iv = Array.isArray(ivRaw)
+          ? ivRaw.slice(0, 8).map((v) => Math.trunc(Number(v)) || 0)
+          : [];
+        sNodes.set(id, { out: Math.trunc(Number(nd.out ?? 0) || 0), inVals: iv });
+      }
+      const sWires = new Map<string, number>();
+      for (const wdRaw of (Array.isArray(snapG.wires) ? snapG.wires : []) as unknown[]) {
+        const wd = (wdRaw || {}) as Record<string, unknown>;
+        const id = String(wd.id ?? '');
+        if (id && !sWires.has(id)) sWires.set(id, Math.trunc(Number(wd.value ?? 0) || 0));
+      }
+      for (const n of this.nodes.values()) {
+        const sn = sNodes.get(n.id);
+        if (!sn) continue;
+        n.inVals.forEach((v, pin) => {
+          if (sn.inVals[pin] !== undefined && sn.inVals[pin] !== v) {
+            ev.push({ t: 0.0, kind: 'pin', node: n.id, pin, value: v });
+          }
+        });
+        if (sn.out !== n.out) ev.push({ t: 0.0, kind: 'out', node: n.id, value: n.out });
+      }
+      for (const w of this.wires.values()) {
+        const sv = sWires.get(w.id);
+        if (sv === undefined || sv === w.value) continue;
+        /* hindari duplikat: sweep sumber di atas mungkin sudah mengirim
+           event kabel yang sama (idempoten di klien, tapi buang saja) */
+        const dup = ev.some(e => e.kind === 'wire' && (e as { wire: string }).wire === w.id && e.value === w.value);
+        if (!dup) ev.push({ t: 0.0, kind: 'wire', wire: w.id, value: w.value });
+      }
       return { events: ev };
     }
 
@@ -751,17 +807,10 @@ export class Circuit {
       } else if (t === 'SWITCH') {
         // turunkan dari `on` — snapshot tengah-propagasi bisa membawa out basi
         node.out = node.on ? 1 : 0;
-      } else if (t === 'LAMP') {
-        node.out = node.inVals[0] ? 1 : 0;
-      } else if (t in LOGIC) {
-        // HITUNG ULANG keluaran gerbang dari masukan snapshot: snapshot yang
-        // diambil di tengah propagasi (pin sudah diterapkan, event `out` masih
-        // menggantung di timer klien) bisa membawa out yang TIDAK konsisten
-        // dengan inVals — membiarkannya berarti nilai salah menggantung
-        // selamanya pada rangkaian tanpa osilator. Untuk snapshot konsisten,
-        // hitungan ini = nilai snapshot (no-op murni).
-        node.out = LOGIC[t](node.inVals);
       }
+      // CATATAN: out LAMP & gerbang TIDAK dihitung di sini — dihitung SETELAH
+      // kabel dibangun (lihat rekonciliasi di bawah), karena pin masukan yang
+      // benar baru diketahui dari kabel, bukan dari snapshot.
       c.nodes.set(nid, node);
       const m = /^n(\d+)$/.exec(nid);
       if (m) mx = Math.max(mx, parseInt(m[1], 10));
@@ -788,6 +837,27 @@ export class Circuit {
       if (m) mx = Math.max(mx, parseInt(m[1], 10));
     }
     c.ctr = mx + 1;
+
+    /* ---- REKONSILIASI (sembuhkan snapshot tengah-propagasi) ----
+       Snapshot dari browser (autosave 1,2 dtk / pagehide / undo-redo) bisa
+       diambil DI TENGAH animasi: event kabel (t=0) sudah diterapkan klien
+       tetapi event pin tujuan (t=delay 60-110 ms) belum. Hasilnya kabel
+       membawa nilai BARU sementara inVals pin masih NILAI LAMA. Dulu
+       inVals dipercaya apa adanya → setelah pemulihan, pin itu TIDAK PERNAH
+       menerima event apa pun (sumbernya tidak berubah) → gerbang menghitung
+       dari pin hantu selamanya (OR input 1 → output 0, NOT tertahan, dsb.).
+       KABEL adalah sumber kebenaran nilai pin: sinyal pada pin = nilai
+       kabelnya. Derive inVals dari kabel, lalu hitung ulang out LAMP/gerbang. */
+    for (const n of c.nodes.values()) {
+      n.inWires.forEach((w, pin) => {
+        if (w) n.inVals[pin] = w.value;
+      });
+    }
+    for (const n of c.nodes.values()) {
+      if (n.type === 'LAMP') n.out = n.inVals[0] ? 1 : 0;
+      else if (LOGIC[n.type]) n.out = LOGIC[n.type](n.inVals);
+    }
+
     // tanam event osilator untuk semua PEMBANGKIT PULSA agar pulsa
     // langsung berdenyut setelah pemulihan DB / undo / set_graph
     // (node duty 0/100 tunak — tanpa event osilator)

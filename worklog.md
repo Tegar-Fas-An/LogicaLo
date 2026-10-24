@@ -574,3 +574,22 @@ Work Log:
 
 Stage Summary:
 - Penyebab "logika hancur" = sesi server hilang di belakang tab yang tetap terbuka (bukan logika gerbang — terbukti benar 100%). Kini tab SELF-HEALING: sesi hilang terdeteksi via tanda `lost`, klien membangun ulang dari snapshot browser-nya sendiri (sesuai arsitektur simpan-per-perangkat), perintah server-driven diulang sekali, perintah optimistik tidak (anti efek dobel), dan pemulihan graph menghitung ulang + menyebarkan nilai sehingga tak ada lagi nilai tertahan dari propagasi yang terputus. Tab lama user (kode pra-fix) tetap perlu refresh sekali. Tinggal publish ulang.
+
+---
+Task ID: 6
+Agent: Z.ai Code (main)
+Task: Root-fix bug "logika mati" — gerbang OR/AND/NOT tidak berevaluasi setelah pemulihan sesi (input 1 → output 0, nilai tertahan).
+
+Work Log:
+- Reproduksi: mesin benar pada alur segar (curl end-to-end OK), jadi fokus ke jalur set_graph (pemulihan localStorage — jalur baru Task 5).
+- Dibangun fuzz invariant test (bun, 80 skenario × 120 langkah acak: add/connect/disconnect/toggle/delete/invert/set_freq/rewire/set_graph/tick) + delta-debugging minimizer.
+- AKAR MASALAH: autosave browser (interval 1,2 dtk / pagehide / undo) bisa menulis snapshot DI TENGAH propagasi — event kabel (t=0) sudah diterapkan klien, event pin tujuan (t=delay 60-110ms) belum → snapshot berisi wire.value=1 tapi OR.inVals=[x,0]. Saat set_graph: sweep lama hanya cek SISI SUMBER (wire vs src.out — cocok → no-op) → pin tujuan TIDAK PERNAH menerima event apa pun → gerbang menghitung dari "pin hantu" SELAMANYA (OR input 1 → output 0; NOT tertahan 1; AND mati). Pin yang disuplai PULSE menyembuhkan diri (osilasi menjadwalkan ulang); pin yang disuplai SAKLAR beku permanen — persis laporan user.
+- FIX engine.ts: (1) fromGraph — inVals pin diturunkan dari KABEL (kabel = sumber kebenaran nilai pin), lalu out LAMP/gerbang dihitung ulang dari inVals yang benar (restrukturisasi: recompute dipindah ke setelah kabel dibangun); (2) set_graph — tambah sweep sisi tujuan (catch-up pin ≠ kabel) + SINKRON VISUAL KLIEN (diff out/inVals/wire snapshot vs keadaan mesin → event t=0, dedup vs sweep sumber); (3) rewire — guard anti self-loop (paritas aturan connect).
+- FIX lab.html: (1) snapGraph — inVals pin diturunkan dari kabel (snapshot bersih sejak sumber, tanpa menghitung logika di browser); (2) rantai tick — retry sekali (~600ms) saat fetch gagal agar pulsa tidak beku permanen setelah gangguan jaringan/restart server; (3) watermark v2.3 → v2.4.
+- Verifikasi: direct engine test (racun persis tangkapan browser) → OR.inVals=[0,1], out=1, LAMP=1 (sebelumnya beku [1,0]/0); fuzz final = 0 pelanggaran & 0 skenario macet (sebelumnya ratusan); simulasi lost+resync via API = respons kini memuat rantai lengkap (w2=1, out n3=1, pin lampu=1); browser end-to-end: seed LS racun → reload → sembuh, tekan saklar OFF → output mengikuti pulse, ON → output steady 1 + lampu nyala; lint bersih; /api/health ok; screenshot upload/v-6-final-fixed.png.
+
+Stage Summary:
+- Akar bug: snapshot autosave tengah-propagasi + sweep set_graph yang hanya menyisi sumber → pin tujuan beku dengan nilai hantu selamanya.
+- Prinsip baru: KABEL = sumber kebenaran nilai pin saat pemulihan; snapshot inVals hanya advisory.
+- Semua jalur pemulihan (reload, resync lost-session, undo/redo, DB legacy) kini merekonsiliasi penuh + menyinkronkan visual klien via event t=0.
+- Catatan: PULSE/vlag, ritme kedip (250ms), model ujung kabel 2y tidak disentuh. Keanehan lama tetap: histCommit startup menulis graph kosong ke LS; add_node async.
