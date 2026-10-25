@@ -23,6 +23,7 @@ const SITE_URL =
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
+  applicationName: "LogicaLo",
   title: "LogicaLo — Simulator Gerbang Logika",
   description:
     "Simulator gerbang logika di browser: rangkai saklar, gerbang AND/OR/NOT/XOR, pembangkit pulsa, dan lampu indikator.",
@@ -38,6 +39,13 @@ export const metadata: Metadata = {
   },
 };
 
+const siteJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  name: "LogicaLo",
+  url: SITE_URL,
+};
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -48,6 +56,10 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased bg-background text-foreground`}
       >
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(siteJsonLd) }}
+        />
         {children}
         <Toaster />
       </body>
