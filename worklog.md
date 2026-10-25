@@ -1029,3 +1029,18 @@ Work Log:
 
 Stage Summary:
 - Task 20 SELESAI dipush; Vercel deploy otomatis berjalan
+
+---
+Task ID: 21
+Agent: Z.ai Code (main)
+Task: Fix bug INVERT gerbang — output "menahan posisi gerbang lama" saat input PULSE, sampai ada toggle saklar.
+
+Work Log:
+- Analisis akar masalah di doInvert (public/lab.html): (1) klien menunggu round-trip server sebelum ganti tipe & hitung ulang; (2) server menghitung res.out dari inVals basi (server tak pernah dikabari denyut PULSE — simulasi murni klien); (3) propagasi hilir bersyarat `if(nv!==node.out)` → kalau nilai kebetulan sama, kabel hilir tidak pernah di-update (kasus klasik: PULSE→AND pin1 kosong, invert ke NAND → out konstan 1 = res.out → kabel & lampu selamanya 0).
+- Evaluasi 3 solusi user: (1) perbaiki sistem invert ✓, (2) pulse pakai sistem invert ✗ tak relevan, (3) pisah invert saklar/gerbang — faktanya sudah terpisah; semangatnya diambil: invert gerbang 100% lokal instan, server persist fire-and-forget.
+- Implementasi: tulis ulang doInvert — swap tipe lokal instan via META.invert, re-eval dari inVals lokal, propagateOutput TANPA syarat (per-kabel, kabel sinkron dilewati sendiri), send('invert') di belakang tanpa menunggu (pola sama dengan toggle saklar). Server/engine tidak disentuh.
+- Verifikasi browser E2E: PULSE→AND(pin1 kosong)→LAMP + SWITCH; invert AND→NAND → out=1 instan, kabel hilir 0→1, lampu langsung nyala (bug lama: mati selamanya); toggle saklar → lampu berdenyut NAND(pulse,1) (samples 00011100001110); invert balik NAND→AND instan; XOR→XNOR(1,0)=0 terkoreksi benar; undo balikin tipe; 0 error console; reload → persist tipe benar.
+- Lint bersih. Commit lokal: fix (public/lab.html) + docs (worklog). Push menunggu approval user.
+
+Stage Summary:
+- Invert gerbang kini instan & selalu sinkron dengan kabel hilir, tidak lagi bergantung round-trip server maupun kebetulan nilai out. Root cause: propagasi bersyarat + out server basi. Server tak berubah.
