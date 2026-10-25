@@ -402,6 +402,9 @@ kbd{border:1px solid var(--ink);padding:0 4px;font-size:9.5px;font-family:inheri
         <option value="sr">SR Latch (ingatan)</option>
         <option value="mux">MUX 2→1</option>
         <option value="osc">Osilator Denyut</option>
+        <option value="fa">Full Adder</option>
+        <option value="dlat">D Latch (ingatan)</option>
+        <option value="hsub">Half Subtractor</option>
       </select>
       <svg width="9" height="6" viewBox="0 0 9 6"><path d="M1 1l3.5 3.5L8 1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
     </div>
@@ -1494,6 +1497,24 @@ function rebuildAll(g,fit){
     wires.set(w.id,w);from.outWires.push(w);to.inWires[wd.toPin]=w;
     to.pinEls[wd.toPin].classList.remove('empty');
     buildWireEl(w);positionWire(w);applyWireVisual(w);
+  });
+  /* sinkronkan nilai pin tujuan dari nilai kabel — sama seperti connect().
+     Penting untuk preset/restore dengan sumber yang sudah menyala
+     (mis. latch): tanpa ini pin & lampu tujuan beku di nilai lama. */
+  [...wires.values()].forEach(w=>{
+    const to=gates.get(w.to);if(!to)return;
+    const v=w.value||0;
+    const dly=Math.max(16,to.delay||85);
+    setTimeout(()=>{
+      if(gates.get(w.to)!==to||to.inWires[w.toPin]!==w)return; /* topologi berubah */
+      if(to.inVals[w.toPin]===v)return;
+      to.inVals[w.toPin]=v;
+      const pe=to.pinEls[w.toPin];if(pe)pe.classList.toggle('on',v===1);
+      if(to.type==='LAMP'){to.el.classList.toggle('on',v===1);refreshInspectorLive();return;}
+      const nv=evalGate(to);
+      if(nv!==to.out)propagateOutput(to,nv);
+      refreshInspectorLive();
+    },dly);
   });
   startAllPulses(); /* mulai osilator independen untuk semua PULSE */
   renderInspector();

@@ -477,8 +477,56 @@ export class Circuit {
       dst.inWires[pin] = w;
       this.schedule(dst, pin, src.out, this.t0 + this._delayOf(dst));
     }
+    this._settleSteady();
+    /* keadaan sudah tunak: buang event sisa penyambungan, lalu tanam ulang
+       osilator PULSE (pola yang sama dengan fromGraph) supaya pulsa tetap
+       berdenyut setelah preset dimuat. */
+    this.heap.clear();
+    this.seq.clear();
+    this.pending.clear();
+    for (const n of this.nodes.values()) {
+      if (n.type === 'PULSE' && this._pulseSteadyTarget(n) === null) {
+        this._schedulePulse(n, this.t0 + this._pulsePhaseMs(n));
+      }
+    }
     this.dirty = true;
     return this.graph();
+  }
+
+  /* Tenangkan rangkaian dengan evaluasi berurutan (Gauss-Seidel) sampai
+     tunak — kondisi awal deterministik untuk preset. Gerbang NOR/NAND
+     lahir dengan keluaran 1 (LOGIC dari pin nol) sehingga pasangan latch
+     sejak awal saling menyala; tanpa penenangan, graph yang terkirim ke
+     klien tidak konsisten (lampu latch beku padam / klien osilasi tanpa
+     arah setelah disinkronkan). Urutan evaluasi memutus simetri: latch
+     menyala stabil pada satu keadaan yang sama setiap kali dimuat. Ring
+     osilator (preset osc) memang tidak tunak — dibatasi 60 putaran;
+     denyutnya dipulihkan sendiri oleh klien lewat sinkronisasi awal. */
+  private _settleSteady(): void {
+    for (let round = 0; round < 60; round++) {
+      let changed = false;
+      for (const node of this.nodes.values()) {
+        for (const iw of node.inWires) {
+          if (!iw) continue;
+          const src = this.nodes.get(iw.from);
+          if (src && iw.value !== src.out) { iw.value = src.out; changed = true; }
+        }
+        node.inWires.forEach((iw, pin) => {
+          if (iw && node.inVals[pin] !== iw.value) {
+            node.inVals[pin] = iw.value;
+            changed = true;
+          }
+        });
+        const fn = LOGIC[node.type];
+        if (!fn) continue; /* SWITCH / PULSE / LAMP: tanpa evaluasi */
+        const nv = fn(node.inVals);
+        if (nv !== node.out) {
+          node.out = nv;
+          changed = true;
+        }
+      }
+      if (!changed) break;
+    }
   }
 
   /* ------------------------------------------------- perintah */
