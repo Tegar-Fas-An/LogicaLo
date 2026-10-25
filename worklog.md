@@ -983,3 +983,36 @@ Stage Summary:
 - favicon.ico + JSON-LD live di logicalo.vercel.app (terverifikasi curl)
 - SERP Google akan update otomatis dalam beberapa hari - 2 minggu
 - Lokal sandbox rentan rollback: selalu reset dari remote sebelum push berikutnya
+
+---
+Task ID: 20
+Agent: main (Z.ai)
+Task: Tambah preset SEO (Full Adder, D Latch, Half Subtractor)
+
+Work Log:
+- presets.ts: 3 preset baru (fa: 2 XOR+2 AND+OR, dlat: NOT+2 AND+2 NOR feedback, hsub: XOR+NOT+AND)
+- lab.html: 3 <option> baru di dropdown CONTOH (satu-satunya perubahan UI)
+- Uji truth-table via skrip simulasi: FA 8/8, HS 4/4, DLatch 5 langkah sekuens LOLOS
+- Lint bersih. Commit LOKAL, belum push (menunggu review preview user)
+
+Stage Summary:
+- Preset siap; server buildPreset otomatis menerima karena baca PRESETS[key]
+-mini-services/logic-lab (Python reference) sengaja tidak disentuh
+
+---
+Task ID: 20-b
+Agent: main (Z.ai)
+Task: Verifikasi browser preset baru + perbaikan bug load latch (temuan saat verifikasi)
+
+Work Log:
+- Verifikasi agent-browser: FA (00/01/10/11 + 111), HS, dropdown 7 preset — FA/HS LOLOS
+- TEMUAN: SR Latch (preset LAMA) beku tidak konsisten saat load (dua NOR out=1, feedback tidak pernah sampai, lampu mati semua); D Latch baru terkena hal yang sama; OSC (ring NOT) juga beku (tidak berdenyut)
+- Akar masalah: addNode menginisialisasi NOR out=LOGIC(0,0)=1; buildPreset mengembalikan graph SEBELUM lanjutan horizon → graph tidak konsisten; klien v3.0 tidak melakukan evaluasi awal (playTimeline/tick = kode mati) → tidak ada yang menyinkronkan pin tujuan
+- Perbaikan 1 (klien, rebuildAll lab.html): proses sinkronisasi nilai kabel → pin tujuan + evaluasi ulang (setara connect()), hanya berjalan saat load/restore
+- Perbaikan 2 (server, engine.ts): _settleSteady() evaluasi Gauss-Seidel berurutan sampai stabil sebelum graph dikirim → kondisi awal latch deterministik (Q' menyala); heap/seq/pembersihan pending + penanaman ulang osilator PULSE
+- Mesin inti objek TIDAK DISINGKUNG: propagateOutput/evalGate/schedulePulseEdge/startPulse masih asli
+- Verifikasi ulang penuh: SR stabil + set/hold/reset/hold LOLOS; D Latch stabil + transparan/pegang LOLOS; OSC berdenyut (perbaikan bonus); FA/HS regresi lolos; restore reload aman; eslint bersih; 0 error konsol
+
+Stage Summary:
+- Semua 7 preset berfungsi; bug latch lama yang tersembunyi turut diperbaiki
+- Commit LOKAL, BELUM push — menunggu review pratinjau pengguna (permintaan eksplisit)
