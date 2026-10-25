@@ -1264,25 +1264,31 @@ svg.addEventListener('contextmenu',e=>{
 });
 function doInvert(node){
   if(node.type==='SWITCH'){toggleSwitch(node);toast('Saklar dialihkan');return;}
-  if(!META.invert[node.type]){toast('Komponen ini tidak bisa di-invert');return;}
+  const nt=META.invert[node.type];
+  if(!nt){toast('Komponen ini tidak bisa di-invert');return;}
   const oldType=node.type, wasSel=selected===node;
-  send('invert',{node:node.id}).then(res=>{
-    if(!res.type)return;
-    node.type=res.type;
-    if(node.label===TYPES[oldType].name)node.label=res.label||TYPES[res.type].name;
-    node.el.remove();node.pinEls=[];node.outPin=null;node.knob=null;
-    buildNodeEl(node);
-    if(wasSel)node.el.classList.add('selected');
-    node.out=res.out;
-    if(node.outPin)node.outPin.classList.toggle('on',node.out===1);
-    node.outWires.forEach(positionWire);
-    if(selected===node)renderInspector();
-    /* re-eval + rambatkan keluaran baru (tipe berubah → logika berubah) */
-    const nv=evalGate(node);
-    if(nv!==node.out)propagateOutput(node,nv);
-    histCommit();
-    toast(`${TYPES[oldType].name} → ${res.type}`);
-  });
+  /* Swap tipe LOKAL INSTAN — klien adalah sumber kebenaran simulasi, server
+     hanya persist. Dulu: ganti tipe menunggu respons server dulu (lag),
+     dan out dihitung server dari inVals basi (server tak pernah dikabari
+     denyut PULSE karena simulasi murni klien). */
+  node.type=nt;
+  if(node.label===TYPES[oldType].name)node.label=TYPES[nt].name;
+  node.el.remove();node.pinEls=[];node.outPin=null;node.knob=null;
+  buildNodeEl(node);
+  if(wasSel)node.el.classList.add('selected');
+  /* Hitung ulang dari pin masukan LOKAL lalu rambatkan TANPA SYARAT —
+     walau nilai out kebetulan sama dengan sebelumnya, kabel hilir bisa
+     masih membawa nilai lama (dulu: rambat hanya bila out berubah →
+     lampu di hilir "menahan posisi gerbang lama" sampai ada masukan
+     baru dari saklar). propagateOutput bekerja per kabel — kabel yang
+     sudah sinkron dilewati sendiri, jadi tanpa syarat tetap murah. */
+  propagateOutput(node,evalGate(node));
+  if(selected===node)renderInspector();
+  histCommit();
+  toast(`${TYPES[oldType].name} → ${nt}`);
+  /* Persist ke server di belakang — tidak menunggu (paralel), pola sama
+     dengan toggle saklar. Respons tak dibutuhkan: semuanya dihitung lokal. */
+  send('invert',{node:node.id});
 }
 
 /* ---------- dialog PROPERTIES PULSE (frekuensi + duty cycle) ----------
