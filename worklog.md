@@ -966,3 +966,20 @@ Work Log:
 Stage Summary:
 - SEO fix lengkap & sudah di GitHub (main)
 - Sitemap otomatis pakai domain Vercel, tak perlu edit saat ganti custom domain
+
+---
+Task ID: 19
+Agent: main (Z.ai)
+Task: Fix SERP Google (nama muncul Vercel + favicon default)
+
+Work Log:
+- Diagnosis: /favicon.ico 404 (Google pakai lokasi ini, bukan SVG) + belum ada JSON-LD
+- Generate src/app/favicon.ico via PIL (wordmark 2 warna, 4 ukuran)
+- layout.tsx: + applicationName + WebSite JSON-LD
+- Insiden: sandbox auto-rollback file lokal (layout.tsx balik ke Z.ai, favicon.ico hilang) -> restore hard dari GitHub remote tip 8613ca6, regenerate favicon, re-set git identity
+- Token lama sudah direvoke user -> pakai token baru (push c1436fc)
+
+Stage Summary:
+- favicon.ico + JSON-LD live di logicalo.vercel.app (terverifikasi curl)
+- SERP Google akan update otomatis dalam beberapa hari - 2 minggu
+- Lokal sandbox rentan rollback: selalu reset dari remote sebelum push berikutnya
