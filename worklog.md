@@ -1044,3 +1044,18 @@ Work Log:
 
 Stage Summary:
 - Invert gerbang kini instan & selalu sinkron dengan kabel hilir, tidak lagi bergantung round-trip server maupun kebetulan nilai out. Root cause: propagasi bersyarat + out server basi. Server tak berubah.
+
+---
+Task ID: 22
+Agent: Z.ai Code (main)
+Task: Fix deskripsi Google yang bocor — teks panel instruksi ("01Tarik komponen...") muncul sebagai snippet hasil pencarian.
+
+Work Log:
+- Akar masalah: /lab.html (static file yang juga di-index Google) hanya punya <title>, tanpa <meta name="description">. Google auto-generate snippet dari konten body, dan yang tertangkap pertama adalah panel instruksi (ol/li 01-09). Root / lewat page.tsx punya description sendiri, tapi lab.html tidak.
+- Fix primer: tambah meta description + og/twitter tags di <head> lab.html — deskripsi "Simulator gerbang logika di browser: rangkai saklar, gerbang AND/OR/NOT/XOR, pembangkit pulsa, dan lampu indikator untuk melihat sinyal mengalir real-time."
+- Fix defense: tambah atribut data-nosnippet (spesifikasi Google resmi) di <div class="guide"> (panel instruksi) — elemen ini di-skip dari pembuatan snippet meskipun meta description tak terbaca.
+- Verifikasi browser: meta description/robots/author ter-render, og:type/site_name/title/description/url ter-render, guide.hasAttribute('data-nosnippet')=true. Lint bersih.
+- Catatan untuk user: Google butuh re-crawl 1-2 minggu setelah deploy sebelum snippet di hasil pencarian benar-benar berubah. Akselerasi via Search Console → URL Inspection → Request Indexing.
+
+Stage Summary:
+- lab.html sekarang punya meta tags SEO lengkap (description, robots, author, og:*, twitter:*). Instruksi pakai data-nosnippet sebagai defense. Belum di-push, menunggu approval user.
