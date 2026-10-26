@@ -24,14 +24,14 @@ const SITE_URL =
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   applicationName: "LogicaLo",
-  title: "LogicaLo — Simulator Gerbang Logika",
+  title: "LogicaLo - Simulator Gerbang Logika",
   description:
     "Simulator gerbang logika di browser: rangkai saklar, gerbang AND/OR/NOT/XOR, pembangkit pulsa, dan lampu indikator.",
   icons: {
     icon: "/favicon.svg",
   },
   openGraph: {
-    title: "LogicaLo — Simulator Gerbang Logika",
+    title: "LogicaLo - Simulator Gerbang Logika",
     description:
       "Simulator gerbang logika di browser: rangkai saklar, gerbang, dan pembangkit pulsa.",
     siteName: "LogicaLo",
