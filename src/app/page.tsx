@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
   title: 'LogicaLo - Simulator Gerbang Logika',
-  description: 'Simulator gerbang logika: rangkai saklar, gerbang, dan pembangkit pulsa.',
+  description: 'Simulator gerbang logika berbasis web.\nRangkai saklar, gerbang, dan pembangkit pulsa.',
 };
 
 export default function Home() {
@@ -11,9 +11,7 @@ export default function Home() {
       <section className="sr-only">
         <h1>LogicaLo - Simulator Gerbang Logika</h1>
         <p>
-          Simulator gerbang logika di browser: susun saklar, gerbang AND, OR, NOT, XOR, XNOR, NAND,
-          NOR, pembangkit pulsa (PULSE), dan lampu indikator (LAMP), lalu hubungkan dengan kabel
-          untuk melihat sinyal mengalir secara real-time.
+          {`Simulator gerbang logika berbasis web.\nSusun saklar, gerbang AND, OR, NOT, XOR, XNOR, NAND, NOR, pembangkit pulsa (PULSE), dan lampu indikator (LAMP), lalu hubungkan dengan kabel untuk melihat sinyal mengalir secara real-time.`}
         </p>
       </section>
       <iframe

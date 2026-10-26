@@ -26,14 +26,14 @@ export const metadata: Metadata = {
   applicationName: "LogicaLo",
   title: "LogicaLo - Simulator Gerbang Logika",
   description:
-    "Simulator gerbang logika di browser: rangkai saklar, gerbang AND/OR/NOT/XOR, pembangkit pulsa, dan lampu indikator.",
+    "Simulator gerbang logika berbasis web.\nRangkai saklar, gerbang AND/OR/NOT/XOR, pembangkit pulsa, dan lampu indikator.",
   icons: {
     icon: "/favicon.svg",
   },
   openGraph: {
     title: "LogicaLo - Simulator Gerbang Logika",
     description:
-      "Simulator gerbang logika di browser: rangkai saklar, gerbang, dan pembangkit pulsa.",
+      "Simulator gerbang logika berbasis web.\nRangkai saklar, gerbang, dan pembangkit pulsa.",
     siteName: "LogicaLo",
     type: "website",
   },
