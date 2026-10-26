@@ -60,3 +60,4 @@ server.log
 /tests/
 __pycache__/
 *.pyc
+worklog.md
