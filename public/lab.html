@@ -4,6 +4,17 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>LogicaLo — Simulator Gerbang Logika</title>
+<meta name="description" content="Simulator gerbang logika di browser: rangkai saklar, gerbang AND, OR, NOT, XOR, XNOR, NAND, NOR, pembangkit pulsa, dan lampu indikator untuk melihat sinyal mengalir real-time.">
+<meta name="robots" content="index,follow">
+<meta name="author" content="Tegar-Fas-An">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="LogicaLo">
+<meta property="og:title" content="LogicaLo — Simulator Gerbang Logika">
+<meta property="og:description" content="Simulator gerbang logika di browser: rangkai saklar, gerbang AND/OR/NOT/XOR, pembangkit pulsa, dan lampu indikator.">
+<meta property="og:url" content="https://logicalo.vercel.app">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="LogicaLo — Simulator Gerbang Logika">
+<meta name="twitter:description" content="Simulator gerbang logika di browser: rangkai saklar, gerbang AND/OR/NOT/XOR, pembangkit pulsa, dan lampu indikator.">
 <meta name="theme-color" content="#EDF2E3">
 <link rel="icon" href="/favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -1825,7 +1836,7 @@ document.getElementById('insExpand').addEventListener('click',()=>{
 });
 const IC_TRASH='<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg>';
 const GUIDE_HTML=`
-<div class="guide">
+<div class="guide" data-nosnippet>
   <div class="g-title">CARA PAKAI</div>
   <ol>
     <li><span class="no">01</span><span><b>Tarik</b> komponen dari panel ke kanvas — atau <b>ketuk</b> untuk menaruh di tengah.</span></li>
